@@ -23,6 +23,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import warnings
 from pathlib import Path
 
 RACINE = Path(__file__).resolve().parents[1]
@@ -440,6 +441,63 @@ def test_le_module_s_importe_sans_scikit_learn():
     )
     assert fini.returncode == 0, fini.stderr
     assert "importé" in fini.stdout
+
+
+def test_la_regularisation_se_dit_dans_la_langue_de_chaque_scikit_learn(
+        monkeypatch):
+    """La panne programmée : `C` renommé en 1.10, retiré en 1.14.
+
+    La CI tourne en Python 3.11, où la 1.10 ne s'installe pas ; l'hébergeur
+    prend la dernière version. Aucun des deux n'essaie donc ce que l'autre
+    exécute, et la 1.14 n'existe pas encore : les trois signatures sont
+    simulées ici. Une version qui ne connaît pas le paramètre qu'on lui
+    passe lève un TypeError, exactement comme la vraie le fera.
+    """
+    class Avant:            # jusqu'à la 1.9
+        def __init__(self, C=1.0, max_iter=100):
+            self.recu = {"C": C}
+
+    class Transition:       # de la 1.10 à la 1.13
+        def __init__(self, alpha=1.0, C="deprecated", max_iter=100):
+            self.recu = {"alpha": alpha, "C": C}
+
+    class Apres:            # à partir de la 1.14
+        def __init__(self, alpha=1.0, max_iter=100):
+            self.recu = {"alpha": alpha}
+
+    for version, attendu in (
+        (Avant, {"C": 0.1}),
+        (Transition, {"alpha": 10.0, "C": "deprecated"}),
+        (Apres, {"alpha": 10.0}),
+    ):
+        monkeypatch.setattr(apprentissage, "LogisticRegression", version)
+        recu = apprentissage._logistique(0.1, max_iter=5).recu
+        assert recu == attendu, version.__name__
+
+
+def test_l_apprentissage_n_emploie_rien_que_scikit_learn_va_retirer():
+    """Les deux régressions du module, ajustées pour de vrai.
+
+    Un FutureWarning est une panne datée : personne ne le lit dans le
+    journal d'un hébergeur, et le jour venu l'onglet tombe sans qu'une
+    ligne du dépôt ait changé.
+    """
+    rng = np.random.default_rng(3)
+    bloc = pd.DataFrame({
+        "date": np.repeat([_date(i) for i in range(60)], 12),
+        "a": rng.random(720), "b": rng.random(720)})
+    bloc["cible"] = (bloc["a"] + rng.normal(0, 0.5, 720) > 0.5).astype(int)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        ensemble = apprentissage.Ensemble(
+            ["a", "b"], horizon=5, membres=2).entrainer(bloc)
+        calibrage = apprentissage.Calibrage().apprendre(
+            bloc["a"], bloc["cible"])
+
+    assert ensemble.probabilites(bloc).between(0, 1).all()
+    assert ensemble.coefficients()["a"] > 0
+    assert calibrage.disponible
 
 
 def test_l_incertitude_ne_compte_pas_deux_fois_la_meme_journee():
