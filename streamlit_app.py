@@ -148,7 +148,7 @@ LIMITE_SEANCE = 0.075
 #
 #     échéance          calendriers   sans frais   1,50 % par sens
 #      5 (semaine)           5          +10,1 %        -35,0 %
-#     20 (mois)              7           +5,2 %        -12,5 %
+#     20 (mois)              7           +5,1 %        -12,5 %
 #     60 (trimestre)         6           +3,9 %         -3,4 %
 #
 # Archive arrêtée au 21 décembre 2026, modèle à onze traits. À REFAIRE CHAQUE

@@ -1056,7 +1056,7 @@ l'univers, en moyenne sur plusieurs calendriers décalés :
 | Échéance et cadence | Calendriers | Frais nuls | 1,50 % par sens | Seuil de rentabilité, selon le calendrier |
 |---|---|---|---|---|
 | 5 séances | 5 | +10,1 % | −35,0 % | 0,21 à 0,37 % |
-| **20 séances** | 7 | **+5,2 %** | **−12,5 %** | 0,23 à 0,60 % |
+| **20 séances** | 7 | **+5,1 %** | **−12,5 %** | 0,23 à 0,60 % |
 | **60 séances** | 6 | **+3,9 %** | **−3,4 %** | 0,61 à 0,92 % |
 
 Aucune échéance ne paie ses frais en moyenne ; le verdict de l'onglet est le
@@ -1079,7 +1079,7 @@ Les deux tableaux ne se lisent pas l'un avec l'autre sans précaution.
 L'avance du premier compte chaque séance, au prix du jour de la décision ;
 le rejeu du second achète à la séance suivante et seulement une fois par
 échéance, comme on le ferait vraiment. Au mois, +0,62 % par période fait
-environ +8 % l'an, et le rejeu sans frais en garde +5,2 % ; au trimestre,
+environ +8 % l'an, et le rejeu sans frais en garde +5,1 % ; au trimestre,
 environ +6 % l'an contre +3,9 %. L'app le rappelle sous le piège des
 frais.
 
