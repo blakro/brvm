@@ -4,18 +4,23 @@ Point d'entrée de Streamlit Community Cloud. L'app ne lit que les CSV
 versionnés du dépôt (`data/`) et, sur demande, la cote du jour sur
 brvm.org. Elle n'écrit rien.
 
-Cinq onglets, pensés pour quelqu'un qui veut le maximum d'informations
+Sept onglets, pensés pour quelqu'un qui veut le maximum d'informations
 avant d'acheter ou de vendre une action :
 
-1. Aujourd'hui  — ce qui s'est passé à la dernière séance ;
+1. Aujourd'hui  — ce qui s'est passé à la dernière séance, ou sur la
+                  semaine, le mois, les six mois ou l'année ;
 2. Une action   — la fiche d'une société, avec une liste de vérifications
                   avant d'acheter ou de vendre et un simulateur de frais ;
-3. Prédictions  — le modèle de `prediction.py`, présenté sans exagération :
+3. Comparer     — deux à quatre actions côte à côte, mêmes mesures ;
+4. Portefeuille — ce que valent les actions du lecteur, ce qu'elles
+                  rapportent, et de quoi elles dépendent. Rien n'est
+                  enregistré : voir `brvm.portefeuille` ;
+5. Prédictions  — le modèle de `prediction.py`, présenté sans exagération :
                   ce qu'il prévoit pour le mois et le trimestre qui
                   viennent, combien de fois il a eu raison, et pourquoi
                   les frais mangent son avance ;
-4. Dividendes   — ce qui rapporte vraiment sur ce marché ;
-5. Comprendre   — un guide pour débuter, les règles, un glossaire.
+6. Dividendes   — ce qui rapporte vraiment sur ce marché, et quand ;
+7. Comprendre   — un guide pour débuter, les règles, un glossaire.
 
 Les analyses plus poussées (classement, backtest, seuil de frais)
 restent en ligne de commande : `brvm --help`.
@@ -24,12 +29,14 @@ restent en ligne de commande : `brvm --help`.
 from __future__ import annotations
 
 import html
+import unicodedata
 
 import altair as alt
 import pandas as pd
 import streamlit as st
 
-from brvm import db, fractionnement, pedagogie, prediction, qualite
+from brvm import (db, fiche, fractionnement, pedagogie, portefeuille,
+                  prediction, qualite)
 from brvm.config import DEFAUTS, charger
 from brvm.ingestion import brvm_org
 
@@ -57,11 +64,39 @@ VIOLET, BLEU, CYAN, ORANGE, ROSE, AMBRE, TURQUOISE = (
     "#14b8a6")
 
 if SOMBRE:
-    FOND, SURFACE, ENCRE, DOUX = "#0b1020", "#141a2e", "#f1f5f9", "#94a3b8"
-    BORDURE = "rgba(255,255,255,0.08)"
+    FOND, SURFACE, ENCRE, DOUX = "#0b1020", "#141a2e", "#f1f5f9", "#a3b0c5"
+    BORDURE = "rgba(255,255,255,0.10)"
 else:
-    FOND, SURFACE, ENCRE, DOUX = "#f6f7fb", "#ffffff", "#0f172a", "#64748b"
-    BORDURE = "rgba(15,23,42,0.08)"
+    FOND, SURFACE, ENCRE, DOUX = "#f6f7fb", "#ffffff", "#0f172a", "#54627a"
+    BORDURE = "rgba(15,23,42,0.10)"
+
+# UNE COULEUR QUI SE VOIT N'EST PAS UNE COULEUR QUI SE LIT. Les teintes vives
+# ci-dessus vont bien à une barre ou à un liseré ; en texte sur fond blanc, le
+# vert de hausse n'avait que 2,5 de contraste et l'ambre 2,2, quand il en faut
+# 4,5 pour être lu sans effort. Chaque teinte a donc une encre du même ton,
+# foncée en mode clair, claire en mode sombre. Voir `_encre`.
+ENCRES = ({HAUSSE: "#34d399", BAISSE: "#fb7185", STABLE: "#cbd5e1",
+           VIOLET: "#a78bfa", BLEU: "#60a5fa", CYAN: "#22d3ee",
+           ORANGE: "#fb923c", ROSE: "#f472b6", AMBRE: "#fbbf24",
+           TURQUOISE: "#2dd4bf", "#6366f1": "#a5b4fc"} if SOMBRE else
+          {HAUSSE: "#047857", BAISSE: "#be123c", STABLE: "#475569",
+           VIOLET: "#6d28d9", BLEU: "#1d4ed8", CYAN: "#0e7490",
+           ORANGE: "#c2410c", ROSE: "#be185d", AMBRE: "#a14308",
+           TURQUOISE: "#0f766e", "#6366f1": "#4338ca"})
+
+# Les dégradés des cartes colorées, sous un texte blanc : les deux bouts
+# passent 4,5 de contraste. Les anciens finissaient sur un vert et un orange
+# clairs où la fin des phrases s'effaçait.
+D_BLEU, D_VERT, D_ROUGE = (("#1d4ed8", "#0e7490"), ("#047857", "#0f766e"),
+                           ("#9f1239", "#e11d48"))
+D_VIOLET, D_ORANGE, D_CYAN = (("#6d28d9", "#be185d"), ("#c2410c", "#a14308"),
+                              ("#0e7490", "#0f766e"))
+
+# Les courbes de l'onglet Comparer, dans cet ordre. Vérifiées par le calcul,
+# dans les deux modes : distinctes deux à deux, y compris pour un lecteur qui
+# confond le rouge et le vert, et à plus de 3 de contraste sur le fond.
+COURBES = (["#8b5cf6", "#ea580c", "#0891b2", "#db2777"] if SOMBRE else
+           ["#7c3aed", "#ea580c", "#0891b2", "#be185d"])
 
 SECTEURS = {
     "Services Financiers": ("🏦", "#6366f1"),
@@ -154,6 +189,11 @@ def _cesure(nom: str) -> str:
     return " ".join(CESURES.get(mot, mot) for mot in nom.split(" "))
 
 
+def _encre(couleur: str) -> str:
+    """La version lisible d'une teinte vive, pour écrire avec."""
+    return ENCRES.get(couleur, couleur)
+
+
 def _rgba(couleur: str, alpha: float) -> str:
     c = couleur.lstrip("#")
     r, v, b = (int(c[i:i + 2], 16) for i in (0, 2, 4))
@@ -183,23 +223,29 @@ def _pastille(valeur) -> str:
     """« ▲ +2,1 % » dans une pastille colorée."""
     c = _couleur(valeur)
     return (f'<span class="pastille" style="background:{_rgba(c, .14)};'
-            f'color:{c}">{_fleche(valeur)} {pedagogie.pourcentage(valeur)}</span>')
+            f'color:{_encre(c)}">{_fleche(valeur)} '
+            f'{pedagogie.pourcentage(valeur, signe=_sens(valeur) != 0)}</span>')
 
 
 def _pct(valeur, signe: bool = False) -> str:
     return pedagogie.pourcentage(valeur, signe=signe)
 
 
+def _part(valeur: float) -> str:
+    """« 40 % » : un repère ou une part arrondie, sans décimale inutile."""
+    return f"{valeur:.0%}".replace("%", "\u202f%")
+
+
 # --- Habillage ------------------------------------------------------------
+
+# Le rose foncé des dégradés, le même dans les deux modes : il porte du blanc.
+ENCRE_ROSE = "#be185d"
+
 
 def _habiller() -> None:
     st.markdown(f"""<style>
-@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap');
 @property --n {{ syntax: '<integer>'; initial-value: 0; inherits: false; }}
 
-html, body, [class*="css"], .stMarkdown, button, input {{
-  font-family: 'Plus Jakarta Sans', system-ui, sans-serif !important;
-}}
 .stApp {{
   background:
     radial-gradient(900px 500px at 0% 0%, {_rgba(VIOLET, .12)}, transparent 60%),
@@ -208,7 +254,9 @@ html, body, [class*="css"], .stMarkdown, button, input {{
     {FOND};
   background-attachment: fixed;
 }}
-.block-container {{ padding-top: 3.2rem; max-width: 1280px; }}
+.block-container {{ padding-top: 3.6rem; padding-bottom: 2rem; max-width: 1280px; }}
+/* Le bandeau blanc de Streamlit coupait le dégradé de la page. */
+[data-testid="stHeader"] {{ background: {_rgba(FOND, .72)}; backdrop-filter: blur(10px); }}
 
 /* --- Animations ------------------------------------------------------- */
 @keyframes monte {{ from {{ opacity: 0; transform: translateY(18px); }}
@@ -254,9 +302,9 @@ html, body, [class*="css"], .stMarkdown, button, input {{
 .bandeau {{
   position: relative; overflow: hidden; border-radius: 24px;
   padding: 1.8rem 2rem; color: #fff;
-  background: linear-gradient(120deg, #7c3aed, #2563eb, #06b6d4, #ec4899, #7c3aed);
+  background: linear-gradient(120deg, #6d28d9, #1d4ed8, #0e7490, #be185d, #6d28d9);
   background-size: 300% 300%; animation: degrade 14s ease infinite;
-  box-shadow: 0 20px 45px -20px {_rgba(VIOLET, .7)};
+  box-shadow: 0 20px 45px -20px {_rgba(VIOLET, .7)}; margin-bottom: 1rem;
 }}
 .bandeau::after {{
   content: ""; position: absolute; top: 0; bottom: 0; width: 40%;
@@ -277,6 +325,21 @@ html, body, [class*="css"], .stMarkdown, button, input {{
 .point-direct {{ width: 9px; height: 9px; border-radius: 50%;
                 background: #34d399; animation: pouls 1.8s infinite; }}
 
+/* --- La grille --------------------------------------------------------
+   Toutes les cartes d'une rangée ont la même hauteur, et leur nombre par
+   ligne suit la largeur de l'écran. Les colonnes de Streamlit ne font ni
+   l'un ni l'autre : une carte plus bavarde dépassait de ses voisines, et sur
+   un téléphone tout s'empilait — sept secteurs, sept écrans.
+
+   La marge du bas compense le `-1rem` que Streamlit retire sous chaque bloc
+   de texte ; sans elle, la légende qui suit se collait sous les cartes. */
+.grille {{ display: grid; gap: 1rem; margin-bottom: 1rem;
+          grid-template-columns: repeat(var(--mode), minmax(min(100%, var(--mini)), 1fr)); }}
+.grille > div {{ min-width: 0; }}
+.bloc {{ margin-bottom: 1rem; }}
+.cellule {{ display: flex; flex-direction: column; }}
+.cellule > .carte {{ flex: 1; height: auto; }}
+
 /* --- Cartes ----------------------------------------------------------- */
 .carte {{
   background: {SURFACE}; border: 1px solid {BORDURE}; border-radius: 20px;
@@ -287,14 +350,26 @@ html, body, [class*="css"], .stMarkdown, button, input {{
 .carte:hover {{ transform: translateY(-4px);
                box-shadow: 0 18px 40px -18px rgba(15,23,42,.45); }}
 .stat {{ color: #fff; border: none; position: relative; overflow: hidden; }}
-.stat .icone {{ position: absolute; right: .7rem; bottom: .4rem;
-               font-size: 2.6rem; opacity: .28; }}
+/* L'icône en haut, à droite du libellé : en bas, elle passait sous la fin
+   de la note et la brouillait. */
+.stat .icone {{ position: absolute; right: .8rem; top: .55rem;
+               font-size: 1.7rem; opacity: .55; }}
 .stat .label, .stat .valeur, .stat .note {{ position: relative; z-index: 1; }}
 .stat .label {{ font-size: .78rem; font-weight: 700; text-transform: uppercase;
-               letter-spacing: .06em; opacity: .9; }}
-.stat .valeur {{ font-size: 2.1rem; font-weight: 800; line-height: 1.15;
+               letter-spacing: .06em; opacity: .95; padding-right: 2.2rem; }}
+.stat {{ --taille: 1.85rem; container-type: inline-size; }}
+.stat .valeur {{ font-size: var(--taille); font-weight: 800; line-height: 1.15;
                 letter-spacing: -.02em; margin-top: .2rem; }}
-.stat .note {{ font-size: .82rem; opacity: .92; margin-top: .2rem; }}
+/* LE CHIFFRE TIENT SUR UNE LIGNE, QUELLE QUE SOIT LA CARTE. « +302 554 FCFA »
+   se coupait en « FCF » et « A » sur une carte étroite. La taille suit donc la
+   largeur de la carte et la longueur du texte : un caractère de cette police
+   occupe environ 0,57 fois sa hauteur. */
+@supports (width: 1cqi) {{
+  .stat .valeur {{ font-size: min(var(--taille),
+                                  calc(100cqi / (var(--lettres) * .57)));
+                  white-space: nowrap; }}
+}}
+.stat .note {{ font-size: .82rem; opacity: .95; margin-top: .25rem; line-height: 1.4; }}
 
 .titre {{ font-size: 1.25rem; font-weight: 800; color: {ENCRE};
          margin: 1.8rem 0 .8rem; display: flex; align-items: center; gap: .5rem; }}
@@ -309,8 +384,9 @@ html, body, [class*="css"], .stMarkdown, button, input {{
          border-bottom: 1px dashed {BORDURE}; }}
 .ligne:last-child {{ border-bottom: none; }}
 .rang {{ width: 2rem; height: 2rem; border-radius: 50%; display: grid;
-        place-items: center; font-weight: 800; color: #fff; flex: 0 0 auto; }}
+        place-items: center; font-weight: 800; flex: 0 0 auto; }}
 .nom {{ flex: 1; min-width: 0; }}
+.nom b, .carte b, .carte h4 {{ font-weight: 700 !important; }}
 .nom b {{ color: {ENCRE}; }}
 .nom small {{ color: {DOUX}; display: block; white-space: nowrap;
              overflow: hidden; text-overflow: ellipsis; }}
@@ -330,12 +406,15 @@ html, body, [class*="css"], .stMarkdown, button, input {{
 .meteo h3 {{ margin: 0 !important; padding: 0 !important; color: {ENCRE};
             font-size: 1.5rem !important; font-weight: 800 !important; }}
 .meteo p {{ margin: .2rem 0 0; color: {DOUX}; }}
+.typique {{ margin-left: auto; text-align: right; }}
+.typique .echeance {{ margin-bottom: .3rem; }}
 .echeance {{ font-size: .78rem; font-weight: 800; text-transform: uppercase;
             letter-spacing: .06em; color: {DOUX}; margin-bottom: .6rem; }}
 
 .lecon {{ border-radius: 20px; padding: 1.2rem 1.4rem; color: #fff;
-         background: linear-gradient(120deg, {ORANGE}, {ROSE});
-         box-shadow: 0 18px 40px -20px {_rgba(ROSE, .8)}; line-height: 1.55; }}
+         background: linear-gradient(120deg, {D_ORANGE[0]}, {ENCRE_ROSE});
+         box-shadow: 0 18px 40px -20px {_rgba(ROSE, .8)}; line-height: 1.55;
+         margin-bottom: 1rem; }}
 .lecon b {{ font-size: 1.1rem; }}
 
 .mot {{ border-left: 6px solid; }}
@@ -343,7 +422,7 @@ html, body, [class*="css"], .stMarkdown, button, input {{
           color: {ENCRE}; font-size: 1.05rem !important; }}
 .mot p {{ margin: 0; color: {DOUX}; font-size: .92rem; line-height: 1.5; }}
 
-.point {{ border-left: 6px solid; margin-bottom: 1rem; }}
+.point {{ border-left: 6px solid; }}
 .point .entete {{ display: flex; justify-content: space-between;
                  align-items: center; gap: .5rem; }}
 .point .quoi {{ font-weight: 800; color: {ENCRE}; font-size: 1rem; }}
@@ -368,6 +447,7 @@ html, body, [class*="css"], .stMarkdown, button, input {{
           display: flex; gap: 1.4rem; align-items: center; flex-wrap: wrap; }}
 .oracle h3 {{ color: #fff !important; margin: 0 !important; padding: 0 !important;
              font-size: 1.5rem !important; font-weight: 800 !important; }}
+.oracle {{ margin-bottom: 1rem; }}
 .oracle p {{ margin: .35rem 0 0; opacity: .92; line-height: 1.55; }}
 .regle-piece {{ position: relative; height: 22px; border-radius: 999px; margin: 1.6rem 0 .4rem;
                background: linear-gradient(90deg, {BAISSE}, {STABLE} 50%, {HAUSSE}); }}
@@ -386,52 +466,103 @@ html, body, [class*="css"], .stMarkdown, button, input {{
 
 /* --- Onglets : des pilules ------------------------------------------- */
 .stTabs [role="tablist"] {{
-  gap: .4rem; background: {SURFACE}; padding: .4rem; border-radius: 999px;
+  gap: .25rem; background: {SURFACE}; padding: .4rem; border-radius: 999px;
   border: 1px solid {BORDURE}; width: fit-content; max-width: 100%;
   overflow-x: auto; box-shadow: 0 8px 24px -16px rgba(15,23,42,.4);
 }}
-.stTabs [role="tablist"] > *:not([role="tab"]) {{ display: none; }}
+/* Le trait que Streamlit glisse sous l'onglet actif : la pilule le dit déjà. */
+.stTabs [role="tablist"] > *:not([role="tab"]),
+.stTabs [role="tab"] > *:not([data-testid="stMarkdownContainer"]) {{ display: none; }}
 .stTabs [role="tab"] {{
-  border-radius: 999px; padding: .55rem 1.15rem !important; font-weight: 700;
+  border-radius: 999px; padding: .55rem .95rem !important; font-weight: 700;
   transition: background .25s ease, color .25s ease, transform .2s ease;
   border: none !important; height: auto; margin: 0 !important;
 }}
-.stTabs [role="tab"] p {{ font-weight: 700; font-size: .98rem; }}
+.stTabs [role="tab"] p {{ font-weight: 700; font-size: .92rem; white-space: nowrap; }}
 .stTabs [role="tab"]:hover {{ background: {_rgba(VIOLET, .1)}; transform: translateY(-1px); }}
 .stTabs [role="tab"][aria-selected="true"] {{
-  background: linear-gradient(120deg, {VIOLET}, {BLEU}) !important;
+  background: linear-gradient(120deg, #7c3aed, #2563eb) !important;
   color: #fff !important; box-shadow: 0 8px 18px -8px {_rgba(VIOLET, .9)};
 }}
 .stTabs [role="tab"][aria-selected="true"] p {{ color: #fff !important; }}
 .stTabs [role="tabpanel"] {{ animation: monte .5s ease both; }}
 
-[data-testid^="stBaseButton"] {{
+/* Les boutons de l'app seulement : la barre d'outils de Streamlit et les
+   petites icônes des champs gardent leur allure. */
+:is(.stButton, .stDownloadButton) button {{
   border-radius: 999px !important; font-weight: 700; border: none !important;
   color: #fff !important; padding: .6rem 1rem !important;
-  background: linear-gradient(120deg, {VIOLET}, {BLEU}) !important;
+  background: linear-gradient(120deg, #7c3aed, #2563eb) !important;
   transition: transform .2s ease, box-shadow .2s ease;
 }}
-[data-testid^="stBaseButton"] p {{ color: #fff !important; font-weight: 700; }}
-[data-testid^="stBaseButton"]:hover {{ transform: translateY(-2px) scale(1.02);
+:is(.stButton, .stDownloadButton) button p {{ color: #fff !important; font-weight: 700; }}
+:is(.stButton, .stDownloadButton) button:hover {{ transform: translateY(-2px);
   box-shadow: 0 10px 24px -10px {_rgba(VIOLET, .9)}; }}
+/* Qui navigue au clavier doit voir où il est. */
+:is(.stButton, .stDownloadButton) button:focus-visible, .stTabs [role="tab"]:focus-visible {{
+  outline: 3px solid {_rgba(VIOLET, .75)} !important; outline-offset: 2px; }}
 [data-testid="stExpander"] details {{ border-radius: 16px;
   background: {SURFACE}; border: 1px solid {BORDURE}; }}
 [data-testid="stVerticalBlockBorderWrapper"] {{ border-radius: 20px; }}
 
-@media (max-width: 640px) {{
-  .bandeau {{ padding: 1.3rem; }} .bandeau h1 {{ font-size: 1.5rem !important; }}
-  .stat .valeur {{ font-size: 1.7rem; }}
-  /* Sur un téléphone, les colonnes s'empilent — et Streamlit retire 1 rem
-     sous chaque bloc de texte, ce qui annulait l'écart entre deux cartes :
-     elles se touchaient, celles des secteurs se chevauchaient. */
-  [data-testid="stColumn"] .carte {{ margin-bottom: 1rem; }}
-  /* Les cinq onglets sur deux lignes plutôt qu'un ruban qui défile : à
-     390 px, « Prédictions », « Dividendes » et « Comprendre » restaient
-     cachés hors de l'écran, et rien ne disait qu'ils existaient. */
+/* --- Comparer --------------------------------------------------------- */
+.defile {{ overflow-x: auto; margin-bottom: 1rem; border-radius: 20px;
+          border: 1px solid {BORDURE}; background: {SURFACE};
+          box-shadow: 0 10px 30px -18px rgba(15,23,42,.35); }}
+.comparatif {{ border-collapse: separate; border-spacing: 0; width: 100%; color: {ENCRE};
+              margin: 0 !important; }}
+.comparatif th, .comparatif td {{ padding: .7rem 1rem !important; text-align: left;
+  border: none !important; border-bottom: 1px solid {BORDURE} !important;
+  vertical-align: top; min-width: 9.5rem; }}
+.comparatif tr:last-child > * {{ border-bottom: none !important; }}
+.comparatif tbody th {{ position: sticky; left: 0; background: {SURFACE};
+  font-weight: 700; color: {DOUX}; font-size: .88rem; z-index: 1; min-width: 8.5rem; }}
+.comparatif thead th {{ font-weight: 800; }}
+.comparatif thead small {{ display: block; color: {DOUX}; font-weight: 500; font-size: .76rem; }}
+.comparatif td b {{ font-size: 1.02rem; }}
+.comparatif td small {{ display: block; color: {DOUX}; font-size: .78rem; line-height: 1.35; }}
+.trait {{ display: inline-block; width: 1.1rem; height: .28rem; border-radius: 3px;
+         vertical-align: middle; margin-right: .4rem; }}
+
+/* --- Pied de page ----------------------------------------------------- */
+.pied {{ margin-top: 2rem; padding: 1.1rem 0 .4rem; border-top: 1px solid {BORDURE};
+        color: {DOUX}; font-size: .84rem; line-height: 1.6; }}
+.pied a {{ color: {_encre(VIOLET)}; }}
+
+@media (max-width: 1100px) {{
+  .stTabs [role="tab"] {{ padding: .5rem .62rem !important; }}
+  .stTabs [role="tab"] p {{ font-size: .86rem; }}
+  /* Sept onglets ne tiennent plus sur une ligne : ils passent à la suivante
+     plutôt que de défiler hors de l'écran, où rien ne dit qu'ils existent. */
   .stTabs [role="tablist"] {{ flex-wrap: wrap; justify-content: center;
-                             border-radius: 22px; width: 100%; }}
-  .stTabs [role="tab"] {{ padding: .45rem .8rem !important; }}
-  .stTabs [role="tab"] p {{ font-size: .9rem; }}
+                             border-radius: 24px; width: 100%; }}
+}}
+@media (max-width: 640px) {{
+  .bandeau {{ padding: 1.2rem; }} .bandeau h1 {{ font-size: 1.4rem !important; }}
+  .bandeau .emoji {{ font-size: 2.2rem; }} .bandeau p {{ font-size: .92rem; }}
+  .puce {{ font-size: .74rem; padding: .2rem .6rem; margin: .6rem .25rem 0 0; }}
+  /* Deux petites cartes par ligne, au lieu d'une par écran. */
+  .grille {{ gap: .7rem; grid-template-columns:
+    repeat(var(--mode), minmax(min(100%, var(--mini-tel)), 1fr)); }}
+  .carte {{ padding: .9rem 1rem; border-radius: 16px; }}
+  .stat {{ --taille: 1.25rem; }}
+  .stat .label {{ font-size: .7rem; }} .stat .note {{ font-size: .76rem; }}
+  .stat .icone {{ font-size: 1.3rem; }}
+  .meteo .emoji {{ font-size: 2.6rem; }} .meteo h3 {{ font-size: 1.2rem !important; }}
+  .meteo p {{ font-size: .92rem; }}
+  .meteo:has(.typique) {{ flex-wrap: wrap; row-gap: .5rem; }}
+  .meteo:has(.typique) > div:not(.typique) {{ flex: 1; min-width: 0; }}
+  .typique {{ width: 100%; display: flex; justify-content: space-between;
+             align-items: center; }}
+  .typique .echeance {{ margin: 0; }}
+  /* Un podium suffit ici : le tableau du bas a tout le monde. */
+  .palmares .ligne:nth-child(n+4) {{ display: none; }}
+  .titre {{ font-size: 1.12rem; }}
+  .secteur .nomsec {{ min-height: 0; }}
+  .stTabs [role="tab"] {{ padding: .4rem .6rem !important; }}
+  .stTabs [role="tab"] p {{ font-size: .82rem; }}
+  .comparatif th, .comparatif td {{ padding: .55rem .7rem !important; min-width: 7.6rem; }}
+  .comparatif tbody th {{ min-width: 6.4rem; }}
 }}
 @media (prefers-reduced-motion: reduce) {{
   *, *::before, *::after {{ animation: none !important; transition: none !important; }}
@@ -440,16 +571,42 @@ html, body, [class*="css"], .stMarkdown, button, input {{
 
 
 def _html(code: str) -> None:
-    st.markdown(code, unsafe_allow_html=True)
+    # Le « % » reste avec son nombre : coupé en fin de ligne, il ouvrait la
+    # suivante tout seul. (La feuille de style ne passe pas par ici.)
+    st.markdown(code.replace(" %", "\u00a0%"), unsafe_allow_html=True)
+
+
+def _bloc(code: str) -> None:
+    """Un bloc HTML isolé, à bonne distance de ce qui le suit."""
+    _html(f'<div class="bloc">{code}</div>')
+
+
+def _grille(cartes: list[str], mini: int = 240, telephone: int | None = None,
+            etirer: bool = True) -> None:
+    """Des cartes de même hauteur, autant par ligne que la largeur en permet.
+
+    `mini` : la largeur sous laquelle une carte passe à la ligne, en pixels ;
+    `telephone` : la même, sur un petit écran. `etirer=False` garde leur
+    taille aux cartes quand elles ne remplissent pas la ligne — un seul mot
+    trouvé dans le glossaire n'a pas à barrer la page.
+    """
+    _html(f'<div class="grille" style="--mini:{mini}px;'
+          f'--mini-tel:{telephone or mini}px;'
+          f'--mode:{"auto-fit" if etirer else "auto-fill"}">'
+          + "".join(cartes) + '</div>')
 
 
 def _titre(texte: str, sous: str = "") -> None:
-    _html(f'<div class="titre anime"><span class="barre"></span>{texte}</div>'
+    _html(_titre_html(texte)
           + (f'<div class="sous">{sous}</div>' if sous else ""))
 
 
-def _stat(colonne, label: str, valeur: str, note: str, couleurs: tuple,
-          icone: str, delai: int = 1, nombre: int | None = None) -> None:
+def _titre_html(texte: str) -> str:
+    return f'<div class="titre anime"><span class="barre"></span>{texte}</div>'
+
+
+def _stat(label: str, valeur: str, note: str, couleurs: tuple,
+          icone: str, delai: int = 1, nombre: int | None = None) -> str:
     """Une carte colorée. `nombre` : un entier qui défile de 0 à sa valeur."""
     # `aria-label` sur un <span> sans rôle n'est pas lu de façon fiable, et
     # le chiffre dessiné par `::after` peut l'être à mi-course (« 3 »). Le
@@ -458,15 +615,25 @@ def _stat(colonne, label: str, valeur: str, note: str, couleurs: tuple,
     contenu = (f'<span class="compteur" style="--cible:{int(nombre)}" '
                f'aria-hidden="true"></span><span class="lecteur">{int(nombre)}'
                '</span>' if nombre is not None else valeur)
-    colonne.markdown(
+    lettres = max(1, len(valeur if nombre is None else str(int(nombre))))
+    return (
         f'<div class="carte stat anime d{min(delai, 7)}" style="background:'
         f'linear-gradient(135deg,{couleurs[0]},{couleurs[1]});'
         f'box-shadow:0 16px 36px -18px {couleurs[0]}">'
-        f'<span class="icone">{icone}</span>'
+        f'<span class="icone" aria-hidden="true">{icone}</span>'
         f'<div class="label">{label}</div>'
-        f'<div class="valeur">{contenu}</div>'
-        f'<div class="note">{note}</div></div>',
-        unsafe_allow_html=True)
+        f'<div class="valeur" style="--lettres:{lettres}">{contenu}'
+        '</div>'
+        f'<div class="note">{note}</div></div>')
+
+
+def _mot(icone: str, titre: str, texte: str, teinte: str, delai: int) -> str:
+    """Une carte à liseré : une icône, un titre, deux lignes."""
+    return (f'<div class="carte mot anime d{min(delai, 7)}" style="'
+            f'border-left-color:{teinte};background:linear-gradient('
+            f'120deg,{_rgba(teinte, .12)},{SURFACE} 70%)">'
+            f'<div style="font-size:2rem">{icone}</div><h4>{titre}</h4>'
+            f'<p>{texte}</p></div>')
 
 
 def _legende(*lignes: str) -> None:
@@ -477,15 +644,21 @@ def _legende(*lignes: str) -> None:
 
 # Graphiques : fond transparent, grille discrète, et les nombres et les
 # dates à la française (« 1 800 », « 3,5 », « oct. 2026 »).
+#
+# TOUT TIENT SOUS « config ». Posées à la racine, ces clés ne disent rien à
+# Vega, qui les ignore sans un mot : l'axe des prix écrivait « 4.8k » au lieu
+# de « 4 800 », et aucun réglage de cette fonction ne s'appliquait.
 @alt.theme.register("brvm_couleurs", enable=True)
 def _theme_graphiques() -> alt.theme.ThemeConfig:
-    return alt.theme.ThemeConfig({
+    return alt.theme.ThemeConfig({"config": {
         "background": "transparent",
         "view": {"stroke": "transparent"},
         "font": "Plus Jakarta Sans, system-ui, sans-serif",
         "axis": {"labelColor": DOUX, "titleColor": DOUX, "gridColor": BORDURE,
                  "domain": False, "tickColor": BORDURE, "labelFontSize": 12},
         "legend": {"labelColor": ENCRE, "titleColor": DOUX},
+        "bar": {"color": VIOLET},
+        "padding": {"left": 0, "right": 4, "top": 4, "bottom": 4},
         "locale": {
             "number": {"decimal": ",", "thousands": " ",
                        "grouping": [3], "currency": ["", " FCFA"]},
@@ -502,7 +675,7 @@ def _theme_graphiques() -> alt.theme.ThemeConfig:
                                 "déc."],
             },
         },
-    })
+    }})
 
 
 # --- Données --------------------------------------------------------------
@@ -601,11 +774,8 @@ def ajuster_fractionnements(_cours, _dividendes, _fondamentaux, _registre,
 
 @st.cache_data(max_entries=2, show_spinner=False)
 def agitation_du_marche(_cours, cle) -> pd.Series:
-    """Ampleur habituelle des mouvements d'une semaine, par valeur, sur un an."""
-    dates_an = sorted(_cours["date"].unique())[-251:]
-    an = _cours[_cours["date"].isin(dates_an)].sort_values("date")
-    rendements = an.groupby("ticker")["cloture"].pct_change()
-    return (rendements.groupby(an["ticker"]).std() * 5 ** 0.5).dropna()
+    """`fiche.agitations`, calculée une fois par archive."""
+    return fiche.agitations(_cours)
 
 
 (cours, referentiel, dividendes, fondamentaux,
@@ -712,13 +882,12 @@ if attente:
          "— la bourse est sans doute fermée ce jour-là. Voici la dernière "
          f"séance close, celle du {pedagogie.jour(derniere)}."))
 
-st.write("")
-
 # --- Onglets --------------------------------------------------------------
 # `key` garde l'onglet ouvert d'une relance à l'autre ; `on_change="rerun"`
 # permet de ne calculer que l'onglet visible. L'onglet voyage aussi dans
 # l'URL (`?onglet=action`), pour survivre à un rechargement de la page.
 ONGLETS = {"aujourdhui": "🏠 Aujourd'hui", "action": "🔎 Une action",
+           "comparer": "⚖️ Comparer", "portefeuille": "💼 Portefeuille",
            "predictions": "🔮 Prédictions", "dividendes": "💰 Dividendes",
            "comprendre": "🎓 Comprendre"}
 PAR_LIBELLE = {v: k for k, v in ONGLETS.items()}
@@ -737,7 +906,8 @@ if _destination is not None:
     st.session_state["onglet"] = ONGLETS["action"]
     st.session_state["valeur"] = _destination
 
-onglets = st.tabs(list(ONGLETS.values()), key="onglet", on_change="rerun")
+onglets = dict(zip(ONGLETS, st.tabs(list(ONGLETS.values()), key="onglet",
+                                    on_change="rerun")))
 
 _actuel = PAR_LIBELLE.get(st.session_state["onglet"], "aujourdhui")
 if st.query_params.get("onglet") != _actuel:
@@ -745,6 +915,7 @@ if st.query_params.get("onglet") != _actuel:
 
 noms = referentiel.set_index("ticker")["nom"]
 secteurs_par_valeur = referentiel.set_index("ticker")["secteur"]
+COTEES = sorted(cours["ticker"].unique())
 
 
 def _nom(ticker) -> str:
@@ -752,39 +923,55 @@ def _nom(ticker) -> str:
     return str(ticker) if nom is None or pd.isna(nom) else str(nom)
 
 
-def _seance(table: pd.DataFrame) -> pd.DataFrame:
-    """Dernière séance, avec la variation face à la précédente."""
-    jour = table[table["date"] == derniere].copy()
-    if len(dates) >= 2:
-        veille = (table[table["date"] == dates[-2]]
-                  .set_index("ticker")["cloture"])
-        precedent = jour["ticker"].map(veille)
-        jour["variation"] = (jour["cloture"] / precedent.where(precedent > 0)
-                             - 1)
-    else:
-        jour["variation"] = float("nan")
-    jour["nom"] = jour["ticker"].map(noms)
-    jour["secteur"] = jour["ticker"].map(secteurs_par_valeur)
-    return jour
+def _choix(ticker) -> str:
+    """Comment une société s'écrit dans une liste déroulante."""
+    return f"{ticker} — {_nom(ticker)}"
 
 
-def _palmares(lignes: pd.DataFrame, couleur: str) -> str:
+def _sans_accent(texte: str) -> str:
+    """« Télécommunications » → « telecommunications », pour chercher."""
+    return "".join(c for c in unicodedata.normalize("NFD", str(texte).lower())
+                   if not unicodedata.combining(c))
+
+
+def _entier(valeur) -> str:
+    """12345 → « 12 345 »."""
+    return f"{valeur:,.0f}".replace(",", "\u202f")
+
+
+def _palmares(lignes: pd.DataFrame, couleur: str, mesure: str = "variation",
+              etiquette=_pastille) -> str:
     """Cinq valeurs, chacune avec sa pastille et une jauge qui pousse."""
-    plafond = max(lignes["variation"].abs().max(), 1e-9)
+    plafond = max(lignes[mesure].abs().max(), 1e-9)
     morceaux = []
     for i, ligne in enumerate(lignes.itertuples(), start=1):
-        part = abs(ligne.variation) / plafond
+        part = abs(getattr(ligne, mesure)) / plafond
         morceaux.append(
             f'<div class="ligne anime d{i}">'
-            f'<div class="rang" style="background:linear-gradient(135deg,'
-            f'{couleur},{_rgba(couleur, .6)})">{i}</div>'
+            f'<div class="rang" style="background:{_rgba(couleur, .16)};'
+            f'color:{_encre(couleur)}">{i}</div>'
             f'<div class="nom"><b>{_texte(ligne.ticker)}</b>'
             f'<small>{_texte(ligne.nom)}</small>'
             f'<div class="jauge" style="margin-top:.35rem"><div style="'
             f'width:{max(part, .04):.0%};background:linear-gradient(90deg,'
             f'{_rgba(couleur, .5)},{couleur});animation-delay:{.1 * i:.1f}s">'
-            f'</div></div></div>{_pastille(ligne.variation)}</div>')
+            f'</div></div></div>{etiquette(getattr(ligne, mesure))}</div>')
     return "".join(morceaux)
+
+
+def _point(icone: str, quoi: str, chiffre: str, niveau: str, texte: str,
+           delai: int = 1) -> str:
+    """Un point à regarder : son niveau, son chiffre, ce qu'il veut dire."""
+    symbole, teinte, mot = NIVEAUX[niveau]
+    return (f'<div class="carte point anime d{min(delai, 7)}" style="'
+            f'border-left-color:{teinte};background:linear-gradient('
+            f'120deg,{_rgba(teinte, .10)},{SURFACE} 60%)">'
+            f'<div class="entete"><span class="quoi">{icone} {quoi}'
+            f'</span><span class="pastille" style="background:'
+            f'{_rgba(teinte, .15)};color:{_encre(teinte)}">{symbole} '
+            f'{mot}</span></div>'
+            f'<div class="chiffre" style="color:{_encre(teinte)}">{chiffre}'
+            f'</div><p>{texte}</p></div>')
 
 
 def _cle_tableau(nom: str) -> str:
@@ -822,6 +1009,182 @@ def _ouvrir_la_fiche(evenement, symboles: list) -> None:
     st.session_state["fiches_ouvertes"] = (
         st.session_state.get("fiches_ouvertes", 0) + 1)
     st.rerun()
+
+
+def _derniers_dividendes() -> pd.DataFrame:
+    """Le dernier dividende net connu de chaque valeur : `valeur`, `date`."""
+    return (fondamentaux[fondamentaux["indicateur"] == "dividende"]
+            .sort_values("date").groupby("ticker").last())
+
+
+def _comparer_au_secteur(ticker: str) -> None:
+    """Ouvre l'onglet Comparer sur cette action et deux de son secteur.
+
+    Les deux PLUS ÉCHANGÉES du secteur : ce sont celles qu'on pourrait
+    vraiment acheter à la place. Un secteur trop petit est complété par les
+    plus échangées du marché. Appelée en `on_click`, donc avant la relance :
+    c'est le seul moment où un onglet se change depuis un autre.
+    """
+    secteur_ = secteurs_par_valeur.get(ticker)
+    voisines = [t for t in COTEES
+                if t != ticker and secteurs_par_valeur.get(t) == secteur_]
+    choisies = fiche.plus_echangees(cours, 2, voisines)
+    if len(choisies) < 2:
+        choisies += [t for t in fiche.plus_echangees(cours, 5)
+                     if t != ticker and t not in choisies]
+    st.session_state["comparees"] = [ticker] + choisies[:2]
+    st.session_state["onglet"] = ONGLETS["comparer"]
+
+
+# --- Graphiques -----------------------------------------------------------
+
+# Les montants d'un axe : « 850 M » ou « 1,2 Md », pas le « 1.2G » de Vega.
+AXE_MONTANT = ("datum.value >= 1e9 ? format(datum.value / 1e9, ',.1~f') + ' Md'"
+               " : datum.value >= 1e6 ? format(datum.value / 1e6, ',.0f') + ' M'"
+               " : format(datum.value, ',.0f')")
+# La même place pour les nombres de deux graphiques posés l'un sous l'autre :
+# sans elle, leurs dates ne tombent pas en face.
+MARGE_AXE = {"minExtent": 60, "maxExtent": 60}
+
+
+def _titre_axe(texte: str) -> alt.TitleParams:
+    """L'unité au-dessus de l'axe, à l'endroit, plutôt que couchée à côté."""
+    return alt.TitleParams(texte, anchor="start", fontSize=12, color=DOUX,
+                           fontWeight=600, offset=10)
+
+
+def _format_dates(debut, fin) -> str:
+    """Le jour sur un an, le mois au-delà."""
+    return "%-d %b" if (fin - debut).days <= 400 else "%b %Y"
+
+
+def _graphique_prix(vue: pd.DataFrame, detachements: pd.DataFrame):
+    """La courbe du prix : ses deux extrêmes nommés, ses dividendes marqués."""
+    couleur = (HAUSSE if vue["cloture"].iloc[-1] >= vue["cloture"].iloc[0]
+               else BAISSE)
+    vue = vue[["jour", "cloture"]]
+    debut, fin = vue["jour"].iloc[0], vue["jour"].iloc[-1]
+    bas, haut = float(vue["cloture"].min()), float(vue["cloture"].max())
+    marge = (haut - bas) or haut * 0.05 or 1.0
+    survol = alt.selection_point(nearest=True, on="pointermove",
+                                 fields=["jour"], empty=False)
+    base = alt.Chart(vue).encode(
+        x=alt.X("jour:T", title=None,
+                scale=alt.Scale(domain=[debut.isoformat(), fin.isoformat()]),
+                axis=alt.Axis(format=_format_dates(debut, fin), tickCount=7,
+                              grid=False, labelFlush=True, labelOverlap=True)),
+        # `stack=None` : une aire est empilée par défaut, ce qui ramène
+        # l'axe à zéro et écrase la courbe tout en haut.
+        y=alt.Y("cloture:Q", title=None, stack=None,
+                scale=alt.Scale(domain=[max(0, bas - .12 * marge),
+                                        haut + .12 * marge],
+                                zero=False, nice=False),
+                axis=alt.Axis(format=",.0f", tickCount=6, **MARGE_AXE)))
+    # `round` : Vega réserve sinon la place de la pointe des angles, 5 px de
+    # chaque côté, et la courbe ne tombe plus au-dessus des barres du dessous.
+    aire = base.mark_area(
+        line={"color": couleur, "strokeWidth": 2.5, "strokeJoin": "round"},
+        interpolate="monotone",
+        color=alt.Gradient(
+            gradient="linear", x1=1, x2=1, y1=1, y2=0,
+            stops=[alt.GradientStop(color=_rgba(couleur, 0), offset=0),
+                   alt.GradientStop(color=_rgba(couleur, .35), offset=1)]))
+
+    couches = [aire]
+    if haut > bas:
+        reperes = []
+        for position, mot, decalage in ((vue["cloture"].idxmax(), "plus haut", -12),
+                                        (vue["cloture"].idxmin(), "plus bas", 18)):
+            ligne = vue.loc[position]
+            part = (ligne["jour"] - debut) / (fin - debut)
+            # Près d'un bord, le texte s'écrit vers l'intérieur.
+            reperes.append((ligne, f"{mot} · {_entier(ligne['cloture'])}", decalage,
+                            "left" if part < .12 else
+                            "right" if part > .88 else "center"))
+        for ligne, mot, decalage, cote in reperes:
+            repere = alt.Chart(pd.DataFrame([{**ligne, "mot": mot}])).encode(
+                x="jour:T", y="cloture:Q")
+            couches += [
+                repere.mark_point(size=55, filled=True, color=couleur,
+                                  stroke=FOND, strokeWidth=2, opacity=1),
+                repere.mark_text(dy=decalage, align=cote, color=ENCRE,
+                                 fontSize=12, fontWeight="bold").encode(
+                                     text="mot:N")]
+
+    curseur = base.mark_rule(color=DOUX, strokeWidth=1).transform_filter(survol)
+    point = base.mark_point(size=110, filled=True, color=couleur, stroke=FOND,
+                            strokeWidth=2, opacity=1).transform_filter(survol)
+    capteur = base.mark_rule(strokeWidth=20, opacity=0).encode(
+        tooltip=[alt.Tooltip("jour:T", title="Date", format="%d/%m/%Y"),
+                 alt.Tooltip("cloture:Q", title="Prix (FCFA)", format=",.0f")]
+    ).add_params(survol)
+    couches += [curseur, point, capteur]
+
+    if not detachements.empty:
+        verse = alt.Chart(detachements).encode(
+            x="jour:T",
+            tooltip=[alt.Tooltip("jour:T", title="Détachement", format="%d/%m/%Y"),
+                     alt.Tooltip("montant:Q", title="Dividende (FCFA)",
+                                 format=",.1~f")])
+        couches += [
+            verse.mark_rule(color=_encre(AMBRE), strokeDash=[3, 4],
+                            strokeWidth=1.5, opacity=.8),
+            # « height » et non un nombre : la hauteur demandée comprend le
+            # titre et les dates, et le bas du tracé est donc plus haut.
+            verse.mark_text(text="💰", fontSize=16, dy=-12).encode(
+                y=alt.value("height"))]
+    return alt.layer(*couches).properties(
+        height=360, title=_titre_axe("Prix d'une action (FCFA)"))
+
+
+def _graphique_echanges(vue: pd.DataFrame):
+    """L'argent échangé, sous la courbe du prix et sur les mêmes dates.
+
+    Un second graphique, et non un second axe sur le premier : deux échelles
+    superposées font voir des liens qui dépendent du seul cadrage. Au-delà de
+    deux ans, par mois : deux mille barres d'un tiers de pixel ne se lisent
+    pas.
+    """
+    debut, fin = vue["jour"].iloc[0], vue["jour"].iloc[-1]
+    par_mois = len(vue) > 500
+    barres = vue[["jour", "volume_fcfa"]]
+    if par_mois:
+        barres = (barres.groupby(barres["jour"].dt.to_period("M"))["volume_fcfa"]
+                  .sum().rename_axis("jour").reset_index())
+        barres["jour"] = barres["jour"].dt.to_timestamp().clip(lower=debut)
+    return alt.Chart(barres).mark_bar(
+        color=STABLE, size=max(1.0, min(14.0, 640 / len(barres)))).encode(
+        x=alt.X("jour:T", title=None, axis=None,
+                scale=alt.Scale(domain=[debut.isoformat(), fin.isoformat()])),
+        y=alt.Y("volume_fcfa:Q", title=None,
+                axis=alt.Axis(labelExpr=AXE_MONTANT, tickCount=3, **MARGE_AXE)),
+        tooltip=[alt.Tooltip("jour:T", title="Mois" if par_mois else "Date",
+                             format="%B %Y" if par_mois else "%d/%m/%Y"),
+                 alt.Tooltip("volume_fcfa:Q", title="Échangé (FCFA)",
+                             format=",.0f")]
+    ).properties(height=130, title=_titre_axe(
+        "Argent échangé par " + ("mois" if par_mois else "séance") + " (FCFA)"))
+
+
+def _barres_etiquetees(table: pd.DataFrame, valeur: str, categorie: str,
+                       texte: str, couleur: str, infos: list, hauteur: int = 26):
+    """Des barres couchées, une seule teinte, la valeur écrite au bout.
+
+    La longueur dit déjà la grandeur : une couleur qui la répète n'ajoute
+    rien, et l'axe devient inutile dès que chaque barre porte son nombre.
+    """
+    plafond = float(table[valeur].max()) or 1.0
+    base = alt.Chart(table).encode(
+        x=alt.X(f"{valeur}:Q", title=None, axis=None,
+                scale=alt.Scale(domain=[0, plafond * 1.14])),
+        y=alt.Y(f"{categorie}:N", sort=None, title=None,
+                axis=alt.Axis(labelOverlap=False, labelColor=ENCRE,
+                              labelLimit=190, ticks=False, labelPadding=8)),
+        tooltip=infos)
+    return (base.mark_bar(cornerRadiusEnd=4, height=.68 * hauteur, color=couleur)
+            + base.mark_text(align="left", dx=6, color=ENCRE, fontSize=12,
+                             fontWeight=600).encode(text=f"{texte}:N")
+            ).properties(height=hauteur * len(table) + 8)
 
 
 def _horizon_en_mots(horizon: int) -> str:
@@ -876,9 +1239,31 @@ def _regle_piece(probabilite: float) -> str:
 
 
 # --- 🏠 Aujourd'hui ---------------------------------------------------------
-if onglets[0].open:
-    with onglets[0]:
-        jour = _seance(cours)
+# La page suit la période choisie : la météo, les palmarès, les secteurs et le
+# tableau d'un mois ne se lisent pas avec le titre d'une journée.
+PERIODES = {
+    1: ("Dernière séance", "Belle journée sur le marché",
+        "Journée difficile sur le marché", "Journée partagée"),
+    5: ("1 semaine", "Belle semaine sur le marché",
+        "Semaine difficile sur le marché", "Semaine partagée"),
+    21: ("1 mois", "Bon mois sur le marché",
+         "Mois difficile sur le marché", "Mois partagé"),
+    125: ("6 mois", "Bon semestre sur le marché",
+          "Semestre difficile sur le marché", "Semestre partagé"),
+    250: ("1 an", "Belle année sur le marché",
+          "Année difficile sur le marché", "Année partagée"),
+}
+
+if onglets["aujourdhui"].open:
+    with onglets["aujourdhui"]:
+        recul = st.segmented_control(
+            "Période", list(PERIODES), default=1, required=True,
+            format_func=lambda p: PERIODES[p][0], key="periode_accueil",
+            persist_state="session", label_visibility="collapsed")
+        _, beau, difficile, partage = PERIODES[recul]
+        jour = fiche.variations(cours, recul)
+        jour["nom"] = jour["ticker"].map(noms)
+        jour["secteur"] = jour["ticker"].map(secteurs_par_valeur)
         connues = jour.dropna(subset=["variation"])
         hausses = int((connues["variation"] > 0).sum())
         baisses = int((connues["variation"] < 0).sum())
@@ -888,43 +1273,54 @@ if onglets[0].open:
 
         # La météo du marché : une image que tout le monde comprend.
         if connues.empty:
-            meteo = ("🌤️", "Une seule séance en archive",
-                     "Les variations apparaîtront dès la deuxième.")
+            meteo = ("🌤️", "Une seule séance en archive" if len(dates) < 2 else
+                     "Pas assez d'historique",
+                     "Les variations apparaîtront dès la deuxième."
+                     if len(dates) < 2 else
+                     "L'archive ne remonte pas encore aussi loin.")
         elif hausses > 1.5 * max(baisses, 1) and (mediane or 0) >= 0:
-            meteo = ("☀️", "Belle journée sur le marché",
+            meteo = ("☀️", beau,
                      f"La majorité des actions a monté : {hausses} en hausse "
                      f"contre {baisses} en baisse.")
         elif baisses > 1.5 * max(hausses, 1) and (mediane or 0) <= 0:
-            meteo = ("🌧️", "Journée difficile sur le marché",
+            meteo = ("🌧️", difficile,
                      f"La majorité des actions a baissé : {baisses} en baisse "
                      f"contre {hausses} en hausse.")
         else:
-            meteo = ("⛅", "Journée partagée",
+            meteo = ("⛅", partage,
                      f"{hausses} actions montent, {baisses} baissent, "
                      f"{stables} ne bougent pas.")
-        _html(f'<div class="carte meteo anime"><span class="emoji">{meteo[0]}'
-              f'</span><div><h3>{meteo[1]}</h3><p>{meteo[2]}</p></div></div>')
-        st.write("")
+        typique = ("" if mediane is None else
+                   '<div class="typique"><div class="echeance">Action typique'
+                   f'</div>{_pastille(mediane)}</div>')
+        _bloc(f'<div class="carte meteo anime"><span class="emoji">{meteo[0]}'
+              f'</span><div><h3>{meteo[1]}</h3><p>{meteo[2]}</p></div>'
+              f'{typique}</div>')
 
-        c = st.columns(4)
-        _stat(c[0], "Séance", pedagogie.jour(derniere),
-              f"{len(dates)} séances en archive", (BLEU, CYAN), "📅", 1)
-        _stat(c[1], "Montent", "", "actions en hausse",
-              ("#059669", "#34d399"), "🚀", 2, nombre=hausses)
-        _stat(c[2], "Baissent", "", "actions en baisse",
-              ("#e11d48", "#fb7185"), "📉", 3, nombre=baisses)
-        _stat(c[3], "Argent échangé", pedagogie.montant(echange),
-              "sur toute la séance", (VIOLET, ROSE), "💸", 4)
+        _grille([
+            _stat("Séance", pedagogie.jour(derniere),
+                  f"{_entier(len(dates))} séances en archive"
+                  if recul == 1 or len(dates) <= recul else
+                  f"comparée à celle du {pedagogie.jour(dates[-1 - recul])}",
+                  D_BLEU, "📅", 1),
+            _stat("Montent", "", "actions en hausse", D_VERT, "🚀", 2,
+                  nombre=hausses),
+            _stat("Baissent", "", "actions en baisse", D_ROUGE, "📉", 3,
+                  nombre=baisses),
+            _stat("Argent échangé", pedagogie.montant(echange),
+                  "sur toute la séance" if recul == 1 else
+                  f"en {recul} séances", D_VIOLET, "💸", 4),
+        ], mini=240, telephone=150)
 
         if not connues.empty:
             total = max(len(connues), 1)
-            _html(
-                '<div class="carte anime d5" style="margin-top:1rem">'
+            _bloc(
+                '<div class="carte anime d5">'
                 f'<div style="display:flex;justify-content:space-between;'
-                f'font-weight:700;margin-bottom:.5rem">'
-                f'<span style="color:{HAUSSE}">▲ {hausses} en hausse</span>'
+                f'font-weight:700;margin-bottom:.5rem;gap:.5rem;flex-wrap:wrap">'
+                f'<span style="color:{_encre(HAUSSE)}">▲ {hausses} en hausse</span>'
                 f'<span style="color:{DOUX}">● {stables} stables</span>'
-                f'<span style="color:{BAISSE}">▼ {baisses} en baisse</span></div>'
+                f'<span style="color:{_encre(BAISSE)}">▼ {baisses} en baisse</span></div>'
                 '<div class="jauge" style="height:16px;gap:3px;background:none">'
                 f'<div style="flex:{hausses / total} 0 0;background:{HAUSSE};'
                 'border-radius:999px"></div>'
@@ -932,22 +1328,38 @@ if onglets[0].open:
                 'border-radius:999px;animation-delay:.15s"></div>'
                 f'<div style="flex:{baisses / total} 0 0;background:{BAISSE};'
                 'border-radius:999px;animation-delay:.3s"></div></div></div>')
+            if recul > 1:
+                absentes = len(jour) - len(connues)
+                st.caption(
+                    "Prix seuls : un dividende versé entre-temps n'est pas "
+                    "compté, alors qu'il fait baisser le prix le jour où il est "
+                    "détaché."
+                    + (f" {absentes} action{'s' if absentes > 1 else ''} trop "
+                       f"récente{'s' if absentes > 1 else ''} pour cette période "
+                       f"{'sont laissées' if absentes > 1 else 'est laissée'} de "
+                       "côté." if absentes else ""))
 
-            gauche, droite = st.columns(2)
-            with gauche:
-                _titre("🚀 Les plus fortes hausses")
-                montee = connues[connues["variation"] > 0].nlargest(5, "variation")
-                _html('<div class="carte anime">'
-                      + (_palmares(montee, HAUSSE) if not montee.empty
-                         else f'<p style="color:{DOUX}">Aucune hausse.</p>')
-                      + '</div>')
-            with droite:
-                _titre("📉 Les plus fortes baisses")
-                descente = connues[connues["variation"] < 0].nsmallest(5, "variation")
-                _html('<div class="carte anime">'
-                      + (_palmares(descente, BAISSE) if not descente.empty
-                         else f'<p style="color:{DOUX}">Aucune baisse.</p>')
-                      + '</div>')
+            montee = connues[connues["variation"] > 0].nlargest(5, "variation")
+            descente = connues[connues["variation"] < 0].nsmallest(5, "variation")
+            actives = jour[jour["volume_fcfa"] > 0].nlargest(5, "volume_fcfa")
+            _grille([
+                f'<div class="cellule">{_titre_html(titre)}'
+                f'<div class="carte palmares anime">{contenu}</div></div>'
+                for titre, contenu in (
+                    ("🚀 Les plus fortes hausses",
+                     _palmares(montee, HAUSSE) if not montee.empty
+                     else f'<p style="color:{DOUX}">Aucune hausse.</p>'),
+                    ("📉 Les plus fortes baisses",
+                     _palmares(descente, BAISSE) if not descente.empty
+                     else f'<p style="color:{DOUX}">Aucune baisse.</p>'),
+                    ("💸 Les plus échangées",
+                     _palmares(actives, VIOLET, "volume_fcfa", lambda v: (
+                         f'<span class="pastille" style="background:'
+                         f'{_rgba(VIOLET, .14)};color:{_encre(VIOLET)}">'
+                         f'{pedagogie.montant(v, "")}</span>'))
+                     if not actives.empty
+                     else f'<p style="color:{DOUX}">Aucun échange.</p>'))
+            ], mini=300)
 
             if connues["secteur"].notna().any():
                 _titre("🧭 Les secteurs",
@@ -956,93 +1368,173 @@ if onglets[0].open:
                 par_secteur = (connues.dropna(subset=["secteur"])
                                .groupby("secteur")["variation"].median()
                                .sort_values(ascending=False))
-                cartes = st.columns(len(par_secteur))
-                for i, (colonne, (nom, var)) in enumerate(
-                        zip(cartes, par_secteur.items()), start=1):
+                cartes = []
+                for i, (nom, var) in enumerate(par_secteur.items(), start=1):
                     emo, teinte = _secteur(nom)
-                    colonne.markdown(
+                    cartes.append(
                         f'<div class="carte secteur anime d{min(i, 7)}" '
                         f'style="border-top-color:{teinte};background:'
                         f'linear-gradient(180deg,{_rgba(teinte, .14)},{SURFACE} 70%)">'
                         f'<div class="emo">{emo}</div>'
                         f'<div class="nomsec">{_cesure(html.escape(nom))}</div>'
-                        f'{_pastille(var)}</div>', unsafe_allow_html=True)
+                        f'{_pastille(var)}</div>')
+                _grille(cartes, mini=140, telephone=140)
 
-        _titre("📋 Toutes les actions de la séance",
+        _titre("📋 Toutes les actions",
                "Cliquez sur un titre de colonne pour trier, ou sur une ligne "
                "pour ouvrir la fiche de la société.")
+        c = st.columns([2, 2, 1], vertical_alignment="bottom")
+        cherche = _sans_accent(c[0].text_input(
+            "Chercher une société", placeholder="🔍 nom, symbole ou secteur",
+            key="cherche_societe").strip())
+        voulus = c[1].multiselect(
+            "Secteurs", sorted(jour["secteur"].dropna().unique()),
+            placeholder="Tous les secteurs", key="filtre_secteurs")
         tableau = jour[["ticker", "nom", "secteur", "cloture", "variation",
                         "volume_fcfa"]].sort_values("variation", ascending=False)
-        choisie = st.dataframe(
-            tableau.style.map(
-                lambda v: f"color:{_couleur(v)};font-weight:700",
-                subset=["variation"]),
-            width="stretch", hide_index=True, height=420,
-            key=_cle_tableau("seance"), on_select="rerun",
-            selection_mode=["single-row", "single-cell"],
-            column_config={
-                "ticker": st.column_config.TextColumn("Symbole"),
-                "nom": st.column_config.TextColumn("Société"),
-                "secteur": st.column_config.TextColumn("Secteur"),
-                "cloture": st.column_config.NumberColumn(
-                    "Prix (FCFA)", format="localized"),
-                "variation": st.column_config.NumberColumn(
-                    "Variation", format="percent",
-                    help="Par rapport au prix de clôture de la séance "
-                         "précédente."),
-                "volume_fcfa": st.column_config.NumberColumn(
-                    "Échangé (FCFA)", format="localized",
-                    help="Montant total des achats et ventes de la séance."),
-            })
-        _ouvrir_la_fiche(choisie, tableau["ticker"].tolist())
+        if cherche:
+            tableau = tableau[[
+                cherche in _sans_accent(f"{t} {_nom(t)} {secteurs_par_valeur.get(t)}")
+                for t in tableau["ticker"]]]
+        if voulus:
+            tableau = tableau[tableau["secteur"].isin(voulus)]
+        c[2].download_button(
+            "⬇️ Tableur", tableau.set_axis(
+                ["symbole", "societe", "secteur", "prix_fcfa", "variation",
+                 "echange_fcfa"], axis=1).to_csv(
+                     index=False, sep=";", decimal=",").encode("utf-8-sig"),
+            file_name=f"brvm_{derniere}.csv", mime="text/csv", width="stretch",
+            on_click="ignore",
+            help="Le tableau ci-dessous, à ouvrir dans un tableur.")
+        if tableau.empty:
+            st.info("Aucune action ne correspond. Effacez la recherche ou "
+                    "choisissez un autre secteur.")
+        else:
+            recents = cours[cours["date"].isin(dates[-60:])]
+            courbes = (recents.dropna(subset=["cloture"]).sort_values("date")
+                       .groupby("ticker")["cloture"].apply(list))
+            tableau.insert(5, "tendance", tableau["ticker"].map(courbes))
+            choisie = st.dataframe(
+                tableau.style.map(
+                    lambda v: f"color:{_encre(_couleur(v))};font-weight:700",
+                    subset=["variation"]),
+                width="stretch", hide_index=True,
+                height=min(420, 38 + 35 * len(tableau)),
+                key=_cle_tableau("seance"), on_select="rerun",
+                selection_mode=["single-row", "single-cell"],
+                column_config={
+                    "ticker": st.column_config.TextColumn("Symbole"),
+                    "nom": st.column_config.TextColumn("Société"),
+                    "secteur": st.column_config.TextColumn("Secteur"),
+                    "cloture": st.column_config.NumberColumn(
+                        "Prix (FCFA)", format="localized"),
+                    "variation": st.column_config.NumberColumn(
+                        "Variation", format="percent",
+                        help="Du prix de clôture, sur la période choisie en "
+                             "haut de la page."),
+                    "tendance": st.column_config.LineChartColumn(
+                        "3 derniers mois",
+                        help="La forme de la courbe sur 60 séances. Chaque "
+                             "courbe a sa propre échelle : elles ne se "
+                             "comparent pas entre elles."),
+                    "volume_fcfa": st.column_config.NumberColumn(
+                        "Échangé (FCFA)", format="localized",
+                        help="Montant total des achats et ventes de la "
+                             "période."),
+                })
+            _ouvrir_la_fiche(choisie, tableau["ticker"].tolist())
         _legende(
+            "**La période** en haut de la page change tout ce qui suit : la "
+            "météo, les palmarès, les secteurs et le tableau. Une semaine "
+            "compte 5 séances, un mois 21, six mois 125, un an 250.",
             "**Météo** ☀️ / ⛅ / 🌧️ : plus d'actions en hausse, autant des deux, "
             "ou plus d'actions en baisse.",
-            "**Vert ▲** = le prix a monté depuis la séance précédente, "
+            "**Action typique** : la variation *médiane* — la moitié des actions "
+            "a fait mieux, l'autre moitié moins bien. Même lecture pour les "
+            "secteurs.",
+            "**Vert ▲** = le prix a monté sur la période, "
             "**rouge ▼** = il a baissé, **gris ●** = il n'a pas bougé.",
             "**Barre tricolore** : la part des actions qui montent, ne bougent "
             "pas, ou baissent.",
-            "**Jauges des palmarès** : plus la barre est longue, plus la "
-            "variation est forte (la première du classement remplit la barre).",
-            "**Secteurs** : la variation *médiane* — la moitié des actions du "
-            "secteur a fait mieux, l'autre moitié moins bien.",
-            "**Argent échangé** : la somme de tous les achats de la séance. "
+            "**Jauges des palmarès** : la première du classement remplit la "
+            "barre, les autres se mesurent à elle.",
+            "**Argent échangé** : la somme de tous les achats. "
             "Une séance calme n'est pas une mauvaise séance.",
         )
 
 
 # --- 🔎 Une action ----------------------------------------------------------
-if onglets[1].open:
-    with onglets[1]:
-        cotees = sorted(cours["ticker"].unique())
+if onglets["action"].open:
+    with onglets["action"]:
         # La société choisie va dans l'URL : une fiche se partage par son
         # lien, `?onglet=action&valeur=SNTS`.
         _demandee = st.query_params.get("valeur")
-        if "valeur" not in st.session_state and _demandee in cotees:
+        if "valeur" not in st.session_state and _demandee in COTEES:
             st.session_state["valeur"] = _demandee
-        choix = st.selectbox(
-            "Choisissez une société (tapez son nom pour la chercher)", cotees,
-            format_func=lambda t: f"{t} — {_nom(t)}",
-            key="valeur", persist_state="session")
+        g, d = st.columns([4, 1.3], vertical_alignment="bottom")
+        choix = g.selectbox(
+            "Choisissez une société (tapez son nom pour la chercher)", COTEES,
+            format_func=_choix, key="valeur", persist_state="session")
         if st.query_params.get("valeur") != choix:
             st.query_params["valeur"] = choix
+        d.button("⚖️ Comparer", key="vers_comparer", width="stretch",
+                 on_click=_comparer_au_secteur, args=(choix,),
+                 help="La mettre à côté de deux actions du même secteur.")
 
         serie = (cours[cours["ticker"] == choix].dropna(subset=["cloture"])
                  .sort_values("date"))
-        if serie.empty:
+        mesures = fiche.mesurer(cours, fondamentaux, choix,
+                                agitation_du_marche(cours, CLE), SEUIL_LIQUIDITE)
+        if mesures is None:
             st.warning("Aucun prix connu pour cette société.")
             st.stop()
-        dernier = serie.iloc[-1]
-        prix = float(dernier["cloture"])
-        precedent = float(serie["cloture"].iloc[-2]) if len(serie) >= 2 else 0
-        variation = prix / precedent - 1 if precedent > 0 else None
+        prix, variation = mesures.prix, mesures.variation
         secteur = secteurs_par_valeur.get(choix)
         emo, teinte = _secteur(secteur)
         nom = _nom(choix)
 
-        if dernier["date"] != derniere:
+        if mesures.date != derniere:
             st.warning(f"⚠️ Pas de prix pour {choix} à la dernière séance : le "
-                       f"dernier connu date du {pedagogie.jour(dernier['date'])}.")
+                       f"dernier connu date du {pedagogie.jour(mesures.date)}.")
+
+        _bloc(
+            f'<div class="carte anime" style="border-left:8px '
+            f'solid {teinte};background:linear-gradient(120deg,'
+            f'{_rgba(teinte, .16)},{SURFACE} 65%)">'
+            '<div style="display:flex;flex-wrap:wrap;gap:1rem;'
+            'align-items:center;justify-content:space-between">'
+            '<div style="display:flex;gap:1rem;align-items:center">'
+            f'<div style="font-size:2.6rem">{emo}</div>'
+            f'<div><div style="font-size:1.5rem;font-weight:800;line-height:1.2">'
+            f'{html.escape(nom)}</div>'
+            f'<div style="color:{DOUX};font-weight:600">{html.escape(choix)} · '
+            f'{_texte(secteur, "secteur inconnu")}</div></div></div>'
+            '<div>'
+            f'<div class="echeance" style="margin-bottom:.1rem">'
+            f'Prix d\'une action</div>'
+            f'<div style="font-size:2.4rem;font-weight:800;line-height:1.15;'
+            f'letter-spacing:-.02em">{pedagogie.montant(prix)}</div>'
+            + (_pastille(variation) + f' <span style="color:{DOUX}">'
+               'sur la séance</span>' if variation is not None else "")
+            + '</div></div></div>')
+
+        # Ce que seraient devenus 100 000 FCFA placés il y a 1 mois, 1 an, 5 ans.
+        cartes = []
+        for i, (pas, mot, couleurs, icone) in enumerate((
+                (21, "1 mois", D_BLEU, "🗓️"), (250, "1 an", D_VIOLET, "📆"),
+                (1250, "5 ans", D_ORANGE, "⏳")), start=1):
+            evol = fiche.evolution(serie, pas)
+            cartes.append(
+                _stat(f"Sur {mot}", "—", "pas assez d'historique", couleurs,
+                      icone, i) if evol is None else
+                _stat(f"Sur {mot}",
+                      f"{_fleche(evol)} {pedagogie.pourcentage(evol)}",
+                      "100 000 FCFA seraient devenus "
+                      f"{pedagogie.montant(100_000 * (1 + evol))}",
+                      couleurs, icone, i))
+        _grille(cartes, mini=260, telephone=150)
+        st.caption("Évolution du prix seul : sans les dividendes reçus et sans "
+                   "les frais d'achat et de vente. Le passé ne dit pas l'avenir.")
 
         # Dit en clair, parce que le lecteur a connu l'ancien prix : SNTS
         # valait 43 850 FCFA la veille, et la courbe affiche 4 385.
@@ -1065,181 +1557,104 @@ if onglets[1].open:
                 + ", et les dividendes aussi — comme s'il y avait toujours "
                 "eu autant d'actions qu'aujourd'hui.")
 
-        _html(
-            f'<div class="carte anime" style="margin-top:.6rem;border-left:8px '
-            f'solid {teinte};background:linear-gradient(120deg,'
-            f'{_rgba(teinte, .16)},{SURFACE} 65%)">'
-            '<div style="display:flex;flex-wrap:wrap;gap:1rem;'
-            'align-items:center;justify-content:space-between">'
-            f'<div><div style="font-size:2.4rem">{emo}</div>'
-            f'<div style="font-size:1.6rem;font-weight:800">'
-            f'{html.escape(nom)}</div>'
-            f'<div style="color:{DOUX};font-weight:600">{html.escape(choix)} · '
-            f'{_texte(secteur, "secteur inconnu")}</div></div>'
-            '<div style="text-align:right">'
-            f'<div style="color:{DOUX};font-size:.85rem;font-weight:700">'
-            f'PRIX D\'UNE ACTION</div>'
-            f'<div style="font-size:2.6rem;font-weight:800;line-height:1.1">'
-            f'{pedagogie.montant(prix)}</div>'
-            + (_pastille(variation) + f' <span style="color:{DOUX}">'
-               'sur la séance</span>' if variation is not None else "")
-            + '</div></div></div>')
-
-        # Ce que seraient devenus 100 000 FCFA placés il y a 1 mois, 1 an, 5 ans.
-        reculs = [(21, "1 mois", (BLEU, CYAN), "🗓️"),
-                  (250, "1 an", (VIOLET, ROSE), "📆"),
-                  (1250, "5 ans", (ORANGE, AMBRE), "⏳")]
-        c = st.columns(3)
-        for i, (pas, mot, couleurs, icone) in enumerate(reculs):
-            if len(serie) > pas and serie["cloture"].iloc[-1 - pas] > 0:
-                evol = prix / float(serie["cloture"].iloc[-1 - pas]) - 1
-                _stat(c[i], f"Sur {mot}", f"{_fleche(evol)} "
-                      f"{pedagogie.pourcentage(evol)}",
-                      f"100 000 FCFA seraient devenus "
-                      f"{pedagogie.montant(100_000 * (1 + evol))}",
-                      couleurs, icone, i + 1)
-            else:
-                _stat(c[i], f"Sur {mot}", "—", "pas assez d'historique",
-                      couleurs, icone, i + 1)
-        st.caption("Évolution du prix seul : sans les dividendes reçus et sans "
-                   "les frais d'achat et de vente. Le passé ne dit pas l'avenir.")
-
+        versements = (dividendes[dividendes["ticker"] == choix]
+                      if not dividendes.empty else pd.DataFrame())
         if len(serie) >= 2:
             _titre("📈 L'évolution du prix")
             periodes = {"1 mois": 21, "6 mois": 125, "1 an": 250,
                         "5 ans": 1250, "Tout": None}
             periode = st.segmented_control(
-                "Période", list(periodes), default="1 an",
-                key="periode", label_visibility="collapsed") or "1 an"
+                "Période", list(periodes), default="1 an", required=True,
+                key="periode", persist_state="session",
+                label_visibility="collapsed")
             n = periodes[periode]
             vue = serie.tail(n + 1) if n else serie
-            couleur = (HAUSSE if vue["cloture"].iloc[-1] >= vue["cloture"].iloc[0]
-                       else BAISSE)
-            vue = vue.assign(jour=pd.to_datetime(vue["date"]))
-            survol = alt.selection_point(nearest=True, on="pointermove",
-                                         fields=["jour"], empty=False)
-            # Format explicite : les dates par défaut de Vega sont en anglais
-            # (« Oct 26 »), quelle que soit la langue du lecteur.
-            base = alt.Chart(vue).encode(
-                x=alt.X("jour:T", title=None,
-                        axis=alt.Axis(format="%d/%m/%y", tickCount=8)),
-                # `stack=None` : une aire est empilée par défaut, ce qui
-                # ramène l'axe à zéro et écrase la courbe tout en haut.
-                y=alt.Y("cloture:Q", title="prix (FCFA)", stack=None,
-                        scale=alt.Scale(zero=False), axis=alt.Axis(format="~s")))
-            aire = base.mark_area(
-                line={"color": couleur, "strokeWidth": 3},
-                interpolate="monotone",
-                color=alt.Gradient(
-                    gradient="linear", x1=1, x2=1, y1=1, y2=0,
-                    stops=[alt.GradientStop(color=_rgba(couleur, 0), offset=0),
-                           alt.GradientStop(color=_rgba(couleur, .45), offset=1)]))
-            capteur = base.mark_rule(strokeWidth=20, opacity=0).encode(
-                tooltip=[alt.Tooltip("jour:T", title="Date", format="%d/%m/%Y"),
-                         alt.Tooltip("cloture:Q", title="Prix (FCFA)",
-                                     format=",.0f")]
-            ).add_params(survol)
-            point = base.mark_point(size=120, filled=True, color=couleur,
-                                    stroke="white", strokeWidth=2
-                                    ).transform_filter(survol)
-            st.altair_chart((aire + capteur + point).properties(height=340),
-                            width="stretch")
+            vue = vue.assign(jour=pd.to_datetime(vue["date"])) \
+                .reset_index(drop=True)
+            detachements = pd.DataFrame()
+            if not versements.empty:
+                detachements = versements.assign(
+                    jour=pd.to_datetime(versements["date_detachement"]))
+                detachements = detachements.loc[
+                    detachements["jour"].between(vue["jour"].iloc[0],
+                                                 vue["jour"].iloc[-1]),
+                    ["jour", "montant"]]
+            st.altair_chart(_graphique_prix(vue, detachements), width="stretch")
+            if vue["volume_fcfa"].fillna(0).sum() > 0:
+                st.altair_chart(_graphique_echanges(vue), width="stretch")
             st.caption("Survolez la courbe pour lire le prix d'un jour. Verte "
-                       "si le prix a monté sur la période choisie, rouge sinon.")
+                       "si le prix a monté sur la période choisie, rouge sinon."
+                       + ("" if detachements.empty else
+                          " 💰 marque le jour où un dividende a été détaché : "
+                          "le prix baisse souvent d'autant ce jour-là."))
 
         # --- La fiche avant d'acheter ou de vendre ------------------------
         _titre("🧭 Avant d'acheter ou de vendre : la fiche",
                "Six points à regarder. ✅ point fort · 🟡 correct · "
                "⚠️ vigilance · ℹ️ à savoir.")
 
-        points = []
-        recents = serie.tail(60)
-        liquidite = float(recents["volume_fcfa"].median()) \
-            if recents["volume_fcfa"].notna().any() else 0.0
-        vides = int((recents["volume_fcfa"].fillna(0) == 0).sum())
-        jours_vides = vides / max(len(recents), 1)
-        if liquidite >= SEUIL_LIQUIDITE and jours_vides < 0.10:
-            niveau, phrase = "bon", ("S'échange presque tous les jours : on "
-                                     "achète et on revend sans trop attendre.")
-        elif liquidite >= SEUIL_LIQUIDITE / 3:
-            niveau, phrase = "moyen", ("S'échange régulièrement, mais pas en "
-                                       "grande quantité : un gros ordre peut "
-                                       "prendre plusieurs séances.")
-        else:
-            niveau, phrase = "attention", ("Très peu échangée : vous pourriez "
-                                           "attendre longtemps pour revendre, "
-                                           "ou devoir baisser votre prix.")
-        points.append(("💧", "Facile à revendre ?",
-                       f"{pedagogie.montant(liquidite)} / séance", niveau,
-                       f"{phrase} "
-                       + (f"Échangée à chacune des {len(recents)} dernières "
-                          "séances." if not vides else
-                          f"Aucun échange lors de {vides} des {len(recents)} "
-                          "dernières séances.")))
+        phrase = {
+            "bon": "S'échange presque tous les jours : on achète et on revend "
+                   "sans trop attendre.",
+            "moyen": "S'échange régulièrement, mais pas en grande quantité : un "
+                     "gros ordre peut prendre plusieurs séances.",
+            "attention": "Très peu échangée : vous pourriez attendre longtemps "
+                         "pour revendre, ou devoir baisser votre prix.",
+        }[mesures.niveau_liquidite]
+        points = [(
+            "💧", "Facile à revendre ?",
+            f"{pedagogie.montant(mesures.liquidite)} / séance",
+            mesures.niveau_liquidite,
+            f"{phrase} "
+            + (f"Échangée à chacune des {mesures.seances_observees} dernières "
+               "séances." if not mesures.seances_vides else
+               f"Aucun échange lors de {mesures.seances_vides} des "
+               f"{mesures.seances_observees} dernières séances."))]
 
-        agitations = agitation_du_marche(cours, CLE)
-        agitation = agitations.get(choix)
-        if agitation is not None and agitation == agitation and len(agitations):
-            typique = float(agitations.median())
-            rapport = agitation / typique if typique else 1.0
-            niveau = ("bon" if rapport < 0.8 else
-                      "moyen" if rapport <= 1.3 else "attention")
-            comparaison = ("plus calme que" if rapport < 0.8 else
-                           "comparable à" if rapport <= 1.3 else
-                           "plus agité que")
+        if mesures.agitation is not None:
+            comparaison = {"bon": "plus calme que", "moyen": "comparable à",
+                           "attention": "plus agité que"}[mesures.niveau_agitation]
             points.append((
-                "🎢", "Prix agité ?", f"±\u00a0{_pct(agitation)}",
-                niveau,
+                "🎢", "Prix agité ?", f"±\u00a0{_pct(mesures.agitation)}",
+                mesures.niveau_agitation,
                 f"En une semaine ordinaire, son prix varie d'environ "
-                f"±\u00a0{_pct(agitation)}. C'est {comparaison} l'action typique "
-                f"(±\u00a0{_pct(typique)})."))
+                f"±\u00a0{_pct(mesures.agitation)}. C'est {comparaison} l'action "
+                f"typique (±\u00a0{_pct(mesures.agitation_typique)})."))
 
-        an = serie.tail(251)
-        if len(an) >= 20:
-            chute = float((an["cloture"] / an["cloture"].cummax() - 1).min())
-            niveau = ("bon" if chute > -0.15 else
-                      "moyen" if chute > -0.30 else "attention")
+        if mesures.chute is not None:
             points.append((
-                "🪂", "Pire chute (1 an)", _pct(chute, signe=True), niveau,
+                "🪂", "Pire chute (1 an)", _pct(mesures.chute, signe=True),
+                mesures.niveau_chute,
                 "Au pire moment de l'année écoulée, une personne qui avait "
-                f"acheté au plus haut perdait {_pct(-chute)}. C'est le genre "
-                "de baisse qu'il faut être prêt à supporter."))
-            haut_an, bas_an = float(an["cloture"].max()), float(an["cloture"].min())
+                f"acheté au plus haut perdait {_pct(-mesures.chute)}. C'est le "
+                "genre de baisse qu'il faut être prêt à supporter."))
             points.append((
                 "🏔️", "Sur un an",
-                f"{_pct(prix / haut_an - 1, signe=True)} du plus haut", "info",
-                f"Plus haut de l'année : {pedagogie.montant(haut_an)}, plus bas : "
-                f"{pedagogie.montant(bas_an)}. Un prix proche du plus bas n'est "
-                "pas forcément une bonne affaire, ni l'inverse."))
+                f"{_pct(prix / mesures.haut_an - 1, signe=True)} du plus haut",
+                "info",
+                f"Plus haut de l'année : {pedagogie.montant(mesures.haut_an)}, "
+                f"plus bas : {pedagogie.montant(mesures.bas_an)}. Un prix proche "
+                "du plus bas n'est pas forcément une bonne affaire, ni "
+                "l'inverse."))
 
-        div_fiche = fondamentaux[(fondamentaux["ticker"] == choix)
-                                 & (fondamentaux["indicateur"] == "dividende")]
-        exercices = fondamentaux.loc[
-            fondamentaux["indicateur"] == "dividende", "date"].nunique()
-        if exercices:
-            payes = int((div_fiche["valeur"] > 0).sum())
-            if payes:
-                dernier_div = float(div_fiche.sort_values("date")["valeur"].iloc[-1])
-                rendement = dernier_div / prix if prix > 0 else float("nan")
-                niveau = ("bon" if payes == exercices and rendement >= 0.05 else
-                          "moyen")
-                points.append((
-                    "💰", "Dividendes ?",
-                    f"{_pct(rendement)} par an", niveau,
-                    f"Un dividende est connu pour {payes} des {exercices} "
-                    f"dernières années. Le plus récent "
-                    f"({pedagogie.montant(dernier_div)} net par action) "
-                    "rapporte ce pourcentage au prix actuel."
-                    + ("" if payes == exercices else
-                       " Une année absente peut venir d'un trou dans la "
-                       "source, pas forcément d'une absence de versement.")))
-            else:
-                points.append((
-                    "💰", "Dividendes ?", "aucun connu",
-                    "attention",
-                    f"Aucun dividende trouvé pour les {exercices} dernières "
-                    "années. Si elle n'en verse pas, tout le gain devra venir "
-                    "de la hausse du prix, la partie la moins prévisible."))
+        if mesures.annees_connues and mesures.annees_payees:
+            complet = mesures.annees_payees == mesures.annees_connues
+            points.append((
+                "💰", "Dividendes ?", f"{_pct(mesures.rendement)} par an",
+                mesures.niveau_dividende,
+                f"Un dividende est connu pour {mesures.annees_payees} des "
+                f"{mesures.annees_connues} dernières années. Le plus récent "
+                f"({pedagogie.montant(mesures.dividende)} net par action) "
+                "rapporte ce pourcentage au prix actuel."
+                + ("" if complet else
+                   " Une année absente peut venir d'un trou dans la "
+                   "source, pas forcément d'une absence de versement.")))
+        elif mesures.annees_connues:
+            points.append((
+                "💰", "Dividendes ?", "aucun connu", "attention",
+                f"Aucun dividende trouvé pour les {mesures.annees_connues} "
+                "dernières années. Si elle n'en verse pas, tout le gain devra "
+                "venir de la hausse du prix, la partie la moins prévisible."))
 
         aller_retour = (1 + FRAIS_PAR_SENS / 100) / (1 - FRAIS_PAR_SENS / 100) - 1
         points.append((
@@ -1248,22 +1663,8 @@ if onglets[1].open:
             f"Un achat puis une revente coûtent environ {_pct(aller_retour)} "
             "(courtage, commissions, écart de prix). Le prix doit donc monter "
             "d'au moins autant pour que vous ne perdiez rien."))
-
-        for debut in range(0, len(points), 3):
-            colonnes = st.columns(3)
-            for i, (icone, quoi, chiffre, niveau, texte) in enumerate(
-                    points[debut:debut + 3]):
-                symbole, teinte_n, mot_niveau = NIVEAUX[niveau]
-                colonnes[i].markdown(
-                    f'<div class="carte point anime d{i + 1}" style="'
-                    f'border-left-color:{teinte_n};background:linear-gradient('
-                    f'120deg,{_rgba(teinte_n, .10)},{SURFACE} 60%)">'
-                    f'<div class="entete"><span class="quoi">{icone} {quoi}'
-                    f'</span><span class="pastille" style="background:'
-                    f'{_rgba(teinte_n, .15)};color:{teinte_n}">{symbole} '
-                    f'{mot_niveau}</span></div>'
-                    f'<div class="chiffre" style="color:{teinte_n}">{chiffre}</div>'
-                    f'<p>{texte}</p></div>', unsafe_allow_html=True)
+        _grille([_point(*point, i) for i, point in enumerate(points, start=1)],
+                mini=300)
 
         # --- Le simulateur ------------------------------------------------
         _titre("🧮 Simuler un achat",
@@ -1284,20 +1685,22 @@ if onglets[1].open:
             actions = int(somme // unitaire) if unitaire > 0 else 0
             depense = actions * unitaire
             equilibre = prix * (1 + frais) / (1 - frais) if frais < 1 else prix
-            r = st.columns(4)
-            _stat(r[0], "Actions achetées", f"{actions:,}".replace(",", " "),
-                  f"pour {pedagogie.montant(depense)} frais compris",
-                  (BLEU, CYAN), "🧾", 1)
-            _stat(r[1], "Prix pour ne rien perdre",
-                  pedagogie.montant(equilibre),
-                  f"à la revente, soit {_pct(equilibre / prix - 1, signe=True)}",
-                  (ORANGE, AMBRE), "⚖️", 2)
-            _stat(r[2], "Demain, au plus bas", pedagogie.montant(
-                  prix * (1 - LIMITE_SEANCE)), "−7,5 % : la baisse maximale "
-                  "autorisée en une séance", ("#e11d48", "#fb7185"), "🧱", 3)
-            _stat(r[3], "Demain, au plus haut", pedagogie.montant(
-                  prix * (1 + LIMITE_SEANCE)), "+7,5 % : la hausse maximale "
-                  "autorisée en une séance", ("#059669", "#34d399"), "🚀", 4)
+            _grille([
+                _stat("Actions achetées", _entier(actions),
+                      f"pour {pedagogie.montant(depense)} frais compris",
+                      D_BLEU, "🧾", 1),
+                _stat("Prix pour ne rien perdre", pedagogie.montant(equilibre),
+                      f"à la revente, soit {_pct(equilibre / prix - 1, signe=True)}",
+                      D_ORANGE, "⚖️", 2),
+                _stat("Demain, au plus bas",
+                      pedagogie.montant(prix * (1 - LIMITE_SEANCE)),
+                      "−7,5 % : la baisse maximale autorisée en une séance",
+                      D_ROUGE, "🧱", 3),
+                _stat("Demain, au plus haut",
+                      pedagogie.montant(prix * (1 + LIMITE_SEANCE)),
+                      "+7,5 % : la hausse maximale autorisée en une séance",
+                      D_VERT, "🚀", 4),
+            ], mini=230, telephone=140)
             if actions == 0:
                 st.warning("Cette somme ne suffit pas pour acheter une seule "
                            "action à ce prix, frais compris.")
@@ -1308,25 +1711,19 @@ if onglets[1].open:
 
         par_an = fondamentaux[(fondamentaux["ticker"] == choix)
                               & (fondamentaux["indicateur"] == "dividende")]
-        versements = dividendes[dividendes["ticker"] == choix] \
-            if not dividendes.empty else pd.DataFrame()
         if not par_an.empty:
             _titre("💰 Les dividendes versés",
                    "Le dividende net (après impôt) d'une action, au titre de "
                    "chaque année — source : sikafinance.")
-            par_an = par_an.assign(annee=par_an["date"].str[:4])
-            st.altair_chart(
-                alt.Chart(par_an).mark_bar(cornerRadiusTopLeft=10,
-                                           cornerRadiusTopRight=10, size=46)
-                .encode(
-                    x=alt.X("annee:N", title=None, axis=alt.Axis(labelAngle=0)),
-                    y=alt.Y("valeur:Q", title="FCFA net par action"),
-                    color=alt.Color("annee:N", legend=None, scale=alt.Scale(
-                        range=[VIOLET, BLEU, CYAN, HAUSSE, AMBRE, ORANGE, ROSE])),
-                    tooltip=[alt.Tooltip("annee:N", title="Exercice"),
-                             alt.Tooltip("valeur:Q", title="Dividende net (FCFA)",
-                                         format=",.0f")])
-                .properties(height=260), width="stretch")
+            par_an = par_an.assign(
+                annee="Exercice " + par_an["date"].str[:4],
+                texte=par_an["valeur"].map(pedagogie.montant)) \
+                .sort_values("date")
+            st.altair_chart(_barres_etiquetees(
+                par_an, "valeur", "annee", "texte", VIOLET,
+                [alt.Tooltip("annee:N", title="Année"),
+                 alt.Tooltip("valeur:Q", title="Dividende net (FCFA)",
+                             format=",.1~f")], hauteur=34), width="stretch")
         if not versements.empty:
             dernier_v = versements.sort_values("date_detachement").iloc[-1]
             st.info(f"📅 Dernier détachement connu : le "
@@ -1364,44 +1761,37 @@ if onglets[1].open:
                     "les actions échangées à la dernière séance, et dont "
                     "l'historique est assez long.")
         else:
-            colonnes = st.columns(len(HORIZONS))
-            for i, (colonne, horizon) in enumerate(zip(colonnes, HORIZONS),
-                                                   start=1):
-                echeance = f'{HORIZONS[horizon]["bouton"]} · {horizon} séances'
+            cartes = []
+            for i, horizon in enumerate(HORIZONS, start=1):
+                regle = ""
                 if horizon in silences:
-                    colonne.markdown(
-                        f'<div class="carte anime d{i}" style="border-left:8px '
-                        f'solid {STABLE};background:linear-gradient(120deg,'
-                        f'{_rgba(STABLE, .14)},{SURFACE} 60%)">'
-                        f'<div class="echeance">{echeance}</div>'
-                        '<div class="meteo"><span class="emoji">🤐</span>'
-                        '<div><h3>Le devin se tait</h3>'
-                        f'<p>{_phrase(_silence(silences[horizon]))} : il ne '
-                        'donne pas d\'avis à cette échéance tant que c\'est '
-                        'le cas.</p></div></div></div>',
-                        unsafe_allow_html=True)
-                    continue
-                if horizon not in avis:
-                    colonne.info(f"{echeance} : pas de prévision à cette "
-                                 "échéance.")
-                    continue
-                ligne, notees = avis[horizon]
-                rang = int(ligne.name) + 1
-                symbole, mot_meteo, teinte_m = _meteo_prevision(
-                    float(ligne["rang_combine"]))
-                colonne.markdown(
+                    symbole, titre_m, teinte_m = "🤐", "Le devin se tait", STABLE
+                    texte = (f"{_phrase(_silence(silences[horizon]))} : il ne "
+                             "donne pas d'avis à cette échéance tant que c'est "
+                             "le cas.")
+                elif horizon not in avis:
+                    symbole, titre_m, teinte_m = "➖", "Pas de prévision", STABLE
+                    texte = "Le modèle ne note pas cette action à cette échéance."
+                else:
+                    ligne, notees = avis[horizon]
+                    symbole, titre_m, teinte_m = _meteo_prevision(
+                        float(ligne["rang_combine"]))
+                    texte = (
+                        f'<b>{pedagogie.ordinal(int(ligne.name) + 1)}</b> sur '
+                        f'{notees} au classement du modèle. Il estime à '
+                        f'<b>{_pct(ligne["probabilite"])}</b> ses chances de '
+                        'faire mieux que la moitié des actions du marché.')
+                    regle = _regle_piece(float(ligne["probabilite"]))
+                cartes.append(
                     f'<div class="carte anime d{i}" style="border-left:8px '
                     f'solid {teinte_m};background:linear-gradient(120deg,'
                     f'{_rgba(teinte_m, .14)},{SURFACE} 60%)">'
-                    f'<div class="echeance">{echeance}</div>'
-                    '<div class="meteo"><span class="emoji">'
-                    f'{symbole}</span><div><h3>{mot_meteo}</h3>'
-                    f'<p><b>{pedagogie.ordinal(rang)}</b> sur {notees} au '
-                    'classement du modèle. Il estime à '
-                    f'<b>{_pct(ligne["probabilite"])}</b> ses chances de faire '
-                    'mieux que la moitié des actions du marché.</p></div></div>'
-                    f'{_regle_piece(float(ligne["probabilite"]))}</div>',
-                    unsafe_allow_html=True)
+                    f'<div class="echeance">{HORIZONS[horizon]["bouton"]} · '
+                    f'{horizon} séances</div>'
+                    f'<div class="meteo"><span class="emoji">{symbole}</span>'
+                    f'<div><h3>{titre_m}</h3><p>{texte}</p></div></div>'
+                    f'{regle}</div>')
+            _grille(cartes, mini=360)
             # La réserve de l'onglet Prédictions vaut aussi ici : sans elle, une
             # carte ☀️ au trimestre se lirait comme un avis aussi solide que
             # celui du mois.
@@ -1426,6 +1816,11 @@ if onglets[1].open:
         _legende(
             "**Les 100 000 FCFA** : ce qu'aurait donné un achat il y a 1 mois, "
             "1 an ou 5 ans, au prix seul (sans dividendes ni frais).",
+            "**La courbe** : « plus haut » et « plus bas » sont ceux de la "
+            "période choisie, 💰 un jour de détachement de dividende.",
+            "**L'argent échangé** : ce qui s'est acheté et vendu ce jour-là, "
+            "ou ce mois-là au-delà de deux ans. De longs creux annoncent une "
+            "action difficile à revendre.",
             "**La fiche** : ✅ point fort, 🟡 correct, ⚠️ point de vigilance, "
             "ℹ️ simple information. Aucun point ne suffit à décider seul.",
             "**Facile à revendre ?** : le montant échangé un jour ordinaire "
@@ -1454,9 +1849,535 @@ if onglets[1].open:
         )
 
 
+# --- ⚖️ Comparer ------------------------------------------------------------
+def _teintes_comparees(choisies: list[str]) -> dict[str, str]:
+    """Une couleur par action, qui ne change pas quand on en retire une autre.
+
+    La couleur suit l'action et non sa place dans la liste : retirer la
+    première ferait sinon passer la deuxième du orange au violet, et le
+    lecteur suivrait la mauvaise courbe.
+    """
+    places = {t: p for t, p in st.session_state.get("places", {}).items()
+              if t in choisies}
+    for ticker in choisies:
+        if ticker not in places:
+            places[ticker] = next(p for p in range(len(COURBES))
+                                  if p not in places.values())
+    st.session_state["places"] = places
+    return {t: COURBES[places[t]] for t in choisies}
+
+
+def _ecarter(valeurs: pd.Series, minimum: float) -> pd.Series:
+    """Des étiquettes assez espacées pour ne pas s'écrire l'une sur l'autre."""
+    rangees = valeurs.sort_values()
+    places, precedente = {}, -float("inf")
+    for cle, valeur in rangees.items():
+        precedente = max(float(valeur), precedente + minimum)
+        places[cle] = precedente
+    # Le paquet a été poussé vers le haut : on le recentre sur les courbes.
+    places = pd.Series(places)
+    return places - (places - rangees).mean()
+
+
+def _graphique_comparaison(valeurs: pd.DataFrame, teintes: dict[str, str]):
+    """100 000 FCFA dans chaque action, depuis le même jour."""
+    large = valeurs.reset_index().rename(columns={"index": "date"})
+    large["jour"] = pd.to_datetime(large["date"])
+    longue = large.melt(id_vars=["jour"], value_vars=list(teintes),
+                        var_name="ticker", value_name="valeur")
+    debut, fin = large["jour"].iloc[0], large["jour"].iloc[-1]
+    bas, haut = float(longue["valeur"].min()), float(longue["valeur"].max())
+    marge = .06 * ((haut - bas) or 1)
+    couleurs = alt.Color("ticker:N", legend=None, scale=alt.Scale(
+        domain=list(teintes), range=list(teintes.values())))
+    # Un peu de place à droite, pour nommer chaque courbe à son extrémité.
+    x = alt.X("jour:T", title=None,
+              scale=alt.Scale(domain=[debut.isoformat(),
+                                      (fin + (fin - debut) * .1).isoformat()]),
+              axis=alt.Axis(
+                  # Rien d'écrit sous cette place : ce serait une date à venir.
+                  labelExpr=f"datum.value <= {fin.timestamp() * 1000:.0f} ? "
+                            "timeFormat(datum.value, "
+                            f"'{_format_dates(debut, fin)}') : ''",
+                  tickCount=7, grid=False, ticks=False, labelOverlap=True))
+    y = alt.Y("valeur:Q", title=None,
+              scale=alt.Scale(domain=[bas - marge, haut + marge], zero=False,
+                              nice=False),
+              axis=alt.Axis(format=",.0f", tickCount=6, **MARGE_AXE))
+    courbes = alt.Chart(longue).mark_line(
+        strokeWidth=2.5, interpolate="monotone").encode(x=x, y=y, color=couleurs)
+    depart = alt.Chart(pd.DataFrame({"y": [100_000]})).mark_rule(
+        color=DOUX, strokeDash=[5, 4]).encode(y="y:Q")
+
+    hauteur = 360
+    bouts = valeurs.iloc[-1].rename("valeur")
+    places = _ecarter(bouts, 19 / hauteur * (haut - bas + 2 * marge))
+    etiquettes = pd.DataFrame({
+        "ticker": places.index, "valeur": places.to_numpy(),
+        "jour": fin + (fin - debut) * .018})
+    noms_ = alt.Chart(etiquettes).encode(x="jour:T", y="valeur:Q")
+
+    survol = alt.selection_point(nearest=True, on="pointermove",
+                                 fields=["jour"], empty=False)
+    curseur = alt.Chart(large).mark_rule(color=DOUX, strokeWidth=1).encode(
+        x="jour:T").transform_filter(survol)
+    points = alt.Chart(longue).mark_point(
+        size=80, filled=True, stroke=FOND, strokeWidth=2, opacity=1).encode(
+        x="jour:T", y="valeur:Q", color=couleurs).transform_filter(survol)
+    capteur = alt.Chart(large).mark_rule(strokeWidth=20, opacity=0).encode(
+        x="jour:T",
+        tooltip=[alt.Tooltip("jour:T", title="Date", format="%d/%m/%Y")]
+        + [alt.Tooltip(f"{t}:Q", title=t, format=",.0f") for t in teintes]
+    ).add_params(survol)
+    return alt.layer(
+        depart, courbes,
+        noms_.mark_point(shape="square", size=70, filled=True, opacity=1)
+        .encode(color=couleurs),
+        noms_.mark_text(align="left", dx=8, color=ENCRE, fontSize=12,
+                        fontWeight="bold").encode(text="ticker:N"),
+        curseur, points, capteur
+    ).properties(height=hauteur,
+                 title=_titre_axe("Ce que 100 000 FCFA seraient devenus"))
+
+
+if onglets["comparer"].open:
+    with onglets["comparer"]:
+        # Comme la fiche, une comparaison se partage par son lien :
+        # `?onglet=comparer&comparer=SNTS,ORAC`.
+        if "comparees" not in st.session_state:
+            _demandees = list(dict.fromkeys(
+                t for t in (st.query_params.get("comparer") or "").split(",")
+                if t in COTEES))[:len(COURBES)]
+            st.session_state["comparees"] = (
+                _demandees or fiche.plus_echangees(cours, 3))
+        comparees = st.multiselect(
+            f"Choisissez 2 à {len(COURBES)} sociétés", COTEES,
+            format_func=_choix, max_selections=len(COURBES), key="comparees",
+            persist_state="session", placeholder="Tapez un nom ou un symbole")
+        if st.query_params.get("comparer") != ",".join(comparees):
+            st.query_params["comparer"] = ",".join(comparees)
+
+        if len(comparees) < 2:
+            st.info("⚖️ Choisissez au moins deux sociétés pour les comparer. "
+                    "Astuce : le bouton « Comparer » de la fiche d'une action "
+                    "la met à côté de deux autres du même secteur.")
+        else:
+            teintes = _teintes_comparees(comparees)
+            toutes = {t: fiche.mesurer(cours, fondamentaux, t,
+                                       agitation_du_marche(cours, CLE),
+                                       SEUIL_LIQUIDITE) for t in comparees}
+
+            _titre("📈 Même somme, même jour de départ",
+                   "Ce qu'un achat de 100 000 FCFA dans chacune vaudrait "
+                   "aujourd'hui, au prix seul.")
+            reculs = {"1 mois": 21, "6 mois": 125, "1 an": 250,
+                      "5 ans": 1250, "Tout": None}
+            recul_c = st.segmented_control(
+                "Période", list(reculs), default="1 an", required=True,
+                key="periode_comparer", persist_state="session",
+                label_visibility="collapsed")
+            valeurs = fiche.comparer(cours, comparees, reculs[recul_c])
+            if len(valeurs) < 2:
+                st.info("Pas assez de séances communes à ces actions pour "
+                        "tracer une comparaison.")
+            else:
+                st.altair_chart(_graphique_comparaison(valeurs, teintes),
+                                width="stretch")
+                # Une action récente raccourcit la comparaison de toutes : on
+                # le dit, sans quoi « 5 ans » annoncerait trois mois.
+                voulu = reculs[recul_c]
+                attendu = dates[-1 - voulu] if voulu and len(dates) > voulu \
+                    else dates[0]
+                depart_reel = str(valeurs.index[0])
+                if depart_reel > attendu:
+                    recente = max(comparees, key=lambda t: cours.loc[
+                        cours["ticker"] == t, "date"].min())
+                    st.caption(
+                        f"⏱️ La comparaison commence le "
+                        f"{pedagogie.jour(depart_reel)} : {recente} n'a pas de "
+                        "prix avant, et partir de dates différentes "
+                        "comparerait des époques plutôt que des actions.")
+                else:
+                    st.caption(
+                        f"Départ le {pedagogie.jour(depart_reel)}. Ni "
+                        "dividendes ni frais : une action qui verse beaucoup "
+                        "part avec un désavantage sur cette courbe.")
+
+            # Ce qui les distingue, avant le détail.
+            _titre("🏅 Ce qui les distingue")
+
+            def _meilleure(valeur, plus_grand: bool = True):
+                notes = {t: valeur(m) for t, m in toutes.items()
+                         if valeur(m) is not None}
+                if len(notes) < 2:
+                    return None
+                return (max if plus_grand else min)(notes, key=notes.get)
+
+            distinctions = []
+            t = _meilleure(lambda m: m.liquidite)
+            if t:
+                distinctions.append((
+                    "💧", f"{t}, la plus facile à revendre",
+                    f"{pedagogie.montant(toutes[t].liquidite)} échangés lors "
+                    "d'une séance ordinaire.", BLEU))
+            t = _meilleure(lambda m: m.agitation, plus_grand=False)
+            if t:
+                distinctions.append((
+                    "🧘", f"{t}, la plus calme",
+                    f"Son prix varie d'environ ±\u00a0{_pct(toutes[t].agitation)} "
+                    "en une semaine ordinaire.", TURQUOISE))
+            t = _meilleure(lambda m: m.rendement)
+            if t:
+                distinctions.append((
+                    "💰", f"{t}, le plus gros dividende",
+                    f"{_pct(toutes[t].rendement)} du prix actuel, au titre de "
+                    f"l'exercice {toutes[t].exercice}.", AMBRE))
+            t = _meilleure(lambda m: m.chute)
+            if t:
+                distinctions.append((
+                    "🪂", f"{t}, la moins secouée",
+                    f"Sa pire chute de l'année : {_pct(toutes[t].chute, signe=True)}.",
+                    VIOLET))
+            _grille([_mot(*d, i) for i, d in enumerate(distinctions, start=1)],
+                    mini=240)
+
+            _titre("📋 Côte à côte",
+                   "Les mêmes mesures que sur la fiche de chaque action : ✅ "
+                   "point fort, 🟡 correct, ⚠️ vigilance.")
+
+            def _cellule(valeur, niveau: str | None = None, note: str = "") -> str:
+                marque = f" {NIVEAUX[niveau][0]}" if niveau else ""
+                return (f"<td><b>{valeur}</b>{marque}"
+                        + (f"<small>{note}</small>" if note else "") + "</td>")
+
+            def _evolution(ticker: str, pas: int) -> str:
+                evol = fiche.evolution(
+                    cours[cours["ticker"] == ticker]
+                    .dropna(subset=["cloture"]).sort_values("date"), pas)
+                return (_cellule("—", note="pas assez d'historique")
+                        if evol is None else f"<td>{_pastille(evol)}</td>")
+
+            rangees = [
+                ("Prix d'une action",
+                 [_cellule(pedagogie.montant(m.prix)) for m in toutes.values()]),
+                ("Secteur",
+                 [_cellule(_texte(secteurs_par_valeur.get(t), "inconnu"))
+                  for t in toutes]),
+                ("Sur 1 mois", [_evolution(t, 21) for t in toutes]),
+                ("Sur 1 an", [_evolution(t, 250) for t in toutes]),
+                ("Sur 5 ans", [_evolution(t, 1250) for t in toutes]),
+                ("💧 Facile à revendre ?",
+                 [_cellule(pedagogie.montant(m.liquidite), m.niveau_liquidite,
+                           "échangés par séance ordinaire")
+                  for m in toutes.values()]),
+                ("🎢 Prix agité ?",
+                 [_cellule("—") if m.agitation is None else
+                  _cellule(f"±\u00a0{_pct(m.agitation)}", m.niveau_agitation,
+                           "en une semaine ordinaire")
+                  for m in toutes.values()]),
+                ("🪂 Pire chute (1 an)",
+                 [_cellule("—") if m.chute is None else
+                  _cellule(_pct(m.chute, signe=True), m.niveau_chute)
+                  for m in toutes.values()]),
+                ("💰 Dividende",
+                 [_cellule("aucun connu", m.niveau_dividende)
+                  if m.rendement is None else
+                  _cellule(f"{_pct(m.rendement)} par an", m.niveau_dividende,
+                           f"{pedagogie.montant(m.dividende)} net, "
+                           f"exercice {m.exercice}")
+                  for m in toutes.values()]),
+            ]
+            _html('<div class="defile" tabindex="0" role="region" '
+                  'aria-label="Comparaison des actions choisies">'
+                  '<table class="comparatif"><thead><tr><td></td>'
+                  + "".join(f'<th scope="col"><span class="trait" style="'
+                            f'background:{teintes[t]}"></span>{html.escape(t)}'
+                            f'<small>{html.escape(_nom(t))}</small></th>'
+                            for t in toutes)
+                  + '</tr></thead><tbody>'
+                  + "".join(f'<tr><th scope="row">{quoi}</th>{"".join(cellules)}'
+                            '</tr>' for quoi, cellules in rangees)
+                  + '</tbody></table></div>')
+            st.caption("Aucune colonne ne « gagne » : une action calme, une "
+                       "action généreuse et une action facile à revendre ne "
+                       "répondent pas au même besoin.")
+        _legende(
+            "**La courbe** : la même somme placée le même jour dans chaque "
+            "action. Au-dessus du pointillé, elle a pris de la valeur ; en "
+            "dessous, elle en a perdu.",
+            "**Une couleur par action**, la même dans la courbe et dans le "
+            "tableau ; elle ne change pas quand vous en retirez une autre.",
+            "**Côte à côte** : mêmes calculs et mêmes seuils que la fiche. "
+            "Un ⚠️ n'interdit rien, il demande de regarder.",
+            "**Le lien de la page** contient les actions choisies : copiez-le "
+            "pour partager la comparaison.",
+        )
+
+
+# --- 💼 Portefeuille --------------------------------------------------------
+def _remplacer_portefeuille(lignes: pd.DataFrame) -> None:
+    """Charge un autre portefeuille, dans un éditeur neuf.
+
+    Un nouveau numéro de version, donc une nouvelle clé : l'éditeur garde
+    sinon les modifications faites sur l'ancien tableau et les réapplique,
+    ligne pour ligne, au nouveau.
+    """
+    st.session_state["mes_lignes"] = lignes.reset_index(drop=True)
+    st.session_state["version_portefeuille"] = (
+        st.session_state.get("version_portefeuille", 0) + 1)
+
+
+def _exemple_de_portefeuille() -> None:
+    """Trois lignes fictives : les plus échangées, au prix d'il y a un an."""
+    lignes = []
+    for ticker, nombre in zip(fiche.plus_echangees(cours, 3), (100, 20, 50)):
+        serie_ = cours[cours["ticker"] == ticker].sort_values("date")
+        lignes.append((ticker, float(nombre),
+                       float(serie_["cloture"].iloc[max(-251, -len(serie_))])))
+    _remplacer_portefeuille(
+        pd.DataFrame(lignes, columns=portefeuille.COLONNES))
+
+
+if onglets["portefeuille"].open:
+    with onglets["portefeuille"]:
+        _titre("💼 Mes actions",
+               "Une ligne par société : combien d'actions vous avez, et le "
+               "prix payé pour chacune (hors frais). Le prix est facultatif.")
+        version = st.session_state.get("version_portefeuille", 0)
+        cle_editeur = f"editeur_{version}"
+        # L'éditeur perd ses modifications quand son onglet se ferme. Il
+        # repart donc du dernier état connu à chaque ouverture ; tant qu'il
+        # est affiché, son point de départ ne bouge pas, sans quoi chaque
+        # frappe serait appliquée deux fois.
+        if cle_editeur not in st.session_state:
+            st.session_state["depart_editeur"] = st.session_state.get(
+                "mes_lignes", portefeuille.vide())
+        saisie = st.data_editor(
+            st.session_state["depart_editeur"], key=cle_editeur,
+            num_rows="dynamic", hide_index=True, width="stretch",
+            column_config={
+                "ticker": st.column_config.SelectboxColumn(
+                    "Action", options=COTEES, format_func=_choix, width="large"),
+                "quantite": st.column_config.NumberColumn(
+                    "Nombre d'actions", min_value=1, step=1, format="localized"),
+                "prix_achat": st.column_config.NumberColumn(
+                    "Prix d'achat (FCFA)", min_value=0, format="localized",
+                    help="Le prix payé pour UNE action, sans les frais. "
+                         "Laissez vide si vous ne le connaissez plus."),
+            })
+        st.session_state["mes_lignes"] = saisie.reset_index(drop=True)
+        lignes, rejets = portefeuille.nettoyer(saisie, COTEES)
+
+        c = st.columns([1, 1, 2], vertical_alignment="center")
+        c[0].download_button(
+            "⬇️ Garder mon fichier", portefeuille.vers_csv(lignes),
+            file_name="mon_portefeuille_brvm.csv", mime="text/csv",
+            width="stretch", disabled=lignes.empty, on_click="ignore",
+            help="Un petit fichier à redéposer ici la prochaine fois.")
+        if lignes.empty:
+            c[1].button("✨ Voir un exemple", key="exemple", width="stretch",
+                        on_click=_exemple_de_portefeuille)
+        else:
+            c[1].button("🗑️ Tout effacer", key="effacer", width="stretch",
+                        on_click=_remplacer_portefeuille,
+                        args=(portefeuille.vide(),))
+        c[2].caption("🔒 Rien n'est enregistré, ni ici ni dans l'adresse de la "
+                     "page : tout disparaît quand vous fermez l'onglet du "
+                     "navigateur. Gardez votre fichier pour revenir.")
+
+        with st.expander("📂 Reprendre un fichier gardé"):
+            depot = st.file_uploader(
+                "Fichier CSV", type=["csv"], key=f"depot_{version}",
+                label_visibility="collapsed")
+            if depot is not None:
+                try:
+                    lues, illisibles = portefeuille.depuis_csv(depot.getvalue())
+                except ValueError as erreur:
+                    st.error(f"Impossible de lire « {depot.name} » : {erreur}.")
+                else:
+                    st.session_state["notes_import"] = illisibles
+                    _remplacer_portefeuille(lues)
+                    st.rerun()
+        rejets = st.session_state.get("notes_import", []) + rejets
+        if rejets:
+            st.warning("**Lignes à vérifier** — "
+                       + " ; ".join(html.escape(r) for r in rejets) + ".")
+
+        if lignes.empty:
+            st.info("💼 Ajoutez une première ligne dans le tableau ci-dessus, ou "
+                    "regardez l'exemple : vous verrez ce que vos actions "
+                    "valent, ce qu'elles rapportent et de quoi elles "
+                    "dépendent.")
+        else:
+            # Le lecteur compte peut-être encore ses actions d'avant.
+            for _e in fractionnements[fractionnements["ticker"].isin(
+                    lignes["ticker"])].itertuples():
+                _rapport = float(_e.rapport)
+                if _rapport > 1:
+                    st.info(
+                        f"✂️ **{_e.ticker} a été fractionnée le "
+                        f"{pedagogie.jour(_e.date)}** : 1 action en est devenue "
+                        f"{_rapport:g}. Si vous l'aviez achetée avant, comptez "
+                        f"{_rapport:g} fois plus d'actions et divisez votre "
+                        f"prix d'achat par {_rapport:g}.")
+
+            frais = FRAIS_PAR_SENS / 100
+            connus = cours.dropna(subset=["cloture"]).sort_values("date")
+            derniers_prix = connus.groupby("ticker")["cloture"].last()
+            derniers_div = _derniers_dividendes()
+            detail = portefeuille.evaluer(
+                lignes, derniers_prix, derniers_div["valeur"], frais)
+            total = portefeuille.resumer(detail)
+
+            seance = fiche.variations(cours).set_index("ticker")["variation"]
+            var = detail["ticker"].map(seance)
+            veille = float((detail["valeur"] / (1 + var.fillna(0))).sum())
+            mouvement = total["valeur"] / veille - 1 if veille > 0 else None
+
+            nb_secteurs = detail["ticker"].map(secteurs_par_valeur).nunique()
+            _titre("📊 Où j'en suis")
+            if total["gain"] is None:
+                carte_gain = _stat(
+                    "Si vous vendiez tout", "—",
+                    "indiquez vos prix d'achat pour le savoir", D_ORANGE, "⚖️", 2)
+            else:
+                sans = total["sans_prix"]
+                carte_gain = _stat(
+                    "Si vous vendiez tout",
+                    ("+" if total["gain"] > 0 else "")
+                    + pedagogie.montant(total["gain"]),
+                    f"soit {_pct(total['gain_pct'], signe=True)}, frais d'achat "
+                    "et de vente payés"
+                    + (f" · {sans} ligne{'s' if sans > 1 else ''} sans prix "
+                       "d'achat non comptée" + ("s" if sans > 1 else "")
+                       if sans else ""),
+                    D_VERT if total["gain"] >= 0 else D_ROUGE, "⚖️", 2)
+            _grille([
+                _stat("Valeur aujourd'hui", pedagogie.montant(total["valeur"]),
+                      f"{_fleche(mouvement)} {pedagogie.pourcentage(mouvement)} "
+                      "sur la séance", D_BLEU, "💼", 1),
+                carte_gain,
+                _stat("Dividendes par an", pedagogie.montant(total["dividendes"]),
+                      f"soit {_pct(total['rendement'])} de la valeur, si les "
+                      "derniers se répètent", D_VIOLET, "💰", 3),
+                _stat("Sociétés", "",
+                      f"dans {nb_secteurs} secteur"
+                      + ("s" if nb_secteurs > 1 else ""), D_CYAN, "🧺", 4, nombre=len(detail)),
+            ], mini=240, telephone=150)
+
+            # --- De quoi il dépend ----------------------------------------
+            poids = portefeuille.concentration(detail, secteurs_par_valeur)
+            mesurees = {t: fiche.mesurer(cours, fondamentaux, t,
+                                         agitation_du_marche(cours, CLE),
+                                         SEUIL_LIQUIDITE)
+                        for t in detail["ticker"]}
+            dures = [t for t, m in mesurees.items()
+                     if m.niveau_liquidite == "attention"]
+            _titre("🧺 De quoi dépend votre argent ?",
+                   "Répartir ne fait pas gagner plus : cela évite qu'un seul "
+                   "accident emporte tout.")
+            _grille([
+                _point("🧺", "Nombre de sociétés", str(poids["societes"]),
+                       "attention" if poids["societes"] < 3 else
+                       "moyen" if poids["peu_de_societes"] else "bon",
+                       f"Avec {portefeuille.SOCIETES_MIN} sociétés ou plus, "
+                       "une seule mauvaise nouvelle pèse moins lourd.", 1),
+                _point("🎯", "La plus grosse ligne", _pct(poids["part_ligne"]),
+                       "attention" if poids["ligne_lourde"] else "bon",
+                       f"{html.escape(poids['ligne'])} pèse cette part du total. "
+                       f"Au-delà de {_part(portefeuille.PART_LIGNE)}, le "
+                       "portefeuille suit surtout cette société.", 2),
+                _point("🧭", "Le plus gros secteur", _pct(poids["part_secteur"]),
+                       "attention" if poids["secteur_lourd"] else "bon",
+                       f"{html.escape(poids['secteur'])}. Les sociétés d'un même "
+                       "secteur montent et baissent souvent pour les mêmes "
+                       "raisons.", 3),
+                _point("💧", "Lentes à revendre", str(len(dures)),
+                       "attention" if dures else "bon",
+                       ("Très peu échangées : " + ", ".join(dures) + ". Prévoyez "
+                        "du temps pour les vendre." if dures else
+                        "Toutes vos actions s'échangent régulièrement."), 4),
+            ], mini=250)
+
+            g, d = st.columns(2)
+            par_ligne = detail.sort_values("poids", ascending=False).assign(
+                texte=lambda t: t["poids"].map(_pct),
+                nom=lambda t: t["ticker"].map(_nom))
+            par_secteur = poids["par_secteur"].rename_axis("secteur") \
+                .reset_index(name="poids")
+            par_secteur["texte"] = par_secteur["poids"].map(_pct)
+            for colonne, quoi, table, categorie, teinte_g in (
+                    (g, "société", par_ligne, "ticker", VIOLET),
+                    (d, "secteur", par_secteur, "secteur", CYAN)):
+                with colonne:
+                    _html(f'<div class="echeance">Par {quoi}</div>')
+                    st.altair_chart(_barres_etiquetees(
+                        table, "poids", categorie, "texte", teinte_g,
+                        [alt.Tooltip(f"{categorie}:N", title=quoi.capitalize()),
+                         alt.Tooltip("poids:Q", title="Part", format=".1%")],
+                        hauteur=30), width="stretch")
+
+            _titre("📋 Ligne par ligne",
+                   "Cliquez sur une ligne pour ouvrir la fiche de la société.")
+            table = par_ligne[["ticker", "nom", "quantite", "prix_achat", "prix",
+                               "valeur", "gain", "gain_pct", "dividende_an"]] \
+                .round({"valeur": 0, "gain": 0, "dividende_an": 0})
+            choisie = st.dataframe(
+                table.style.map(
+                    lambda v: f"color:{_encre(_couleur(v))};font-weight:700",
+                    subset=["gain", "gain_pct"]),
+                width="stretch", hide_index=True, key=_cle_tableau("mes_lignes_"),
+                on_select="rerun", selection_mode=["single-row", "single-cell"],
+                placeholder="—",
+                column_config={
+                    "ticker": st.column_config.TextColumn("Symbole"),
+                    "nom": st.column_config.TextColumn("Société"),
+                    "quantite": st.column_config.NumberColumn(
+                        "Actions", format="localized"),
+                    "prix_achat": st.column_config.NumberColumn(
+                        "Payée (FCFA)", format="localized"),
+                    "prix": st.column_config.NumberColumn(
+                        "Vaut (FCFA)", format="localized"),
+                    "valeur": st.column_config.NumberColumn(
+                        "Valeur (FCFA)", format="localized"),
+                    "gain": st.column_config.NumberColumn(
+                        "Gain net (FCFA)", format="localized",
+                        help="Ce qui resterait en vendant aujourd'hui, frais "
+                             "d'achat et de vente payés."),
+                    "gain_pct": st.column_config.NumberColumn(
+                        "Gain net", format="percent"),
+                    "dividende_an": st.column_config.NumberColumn(
+                        "Dividende par an (FCFA)", format="localized"),
+                })
+            _ouvrir_la_fiche(choisie, table["ticker"].tolist())
+            st.caption(
+                f"Au prix de clôture du {pedagogie.jour(derniere)}, avec des "
+                f"frais de {_pct(frais)} à l'achat et autant à la vente. Les "
+                "dividendes déjà reçus ne sont pas comptés dans le gain."
+                + (f" Aucun dividende connu pour "
+                   f"{', '.join(total['sans_dividende'])}."
+                   if total["sans_dividende"] else ""))
+        _legende(
+            "**Valeur aujourd'hui** : le nombre d'actions multiplié par le "
+            "dernier prix de clôture.",
+            "**Si vous vendiez tout** : ce qui vous resterait en plus (ou en "
+            "moins) de ce que vous avez payé, une fois réglés les frais "
+            f"d'achat et de vente ({_pct(FRAIS_PAR_SENS / 100)} chacun).",
+            "**Dividendes par an** : le dernier dividende net connu de chaque "
+            "société. Rien ne garantit qu'il sera le même l'an prochain.",
+            f"**Les repères** ({portefeuille.SOCIETES_MIN} sociétés, "
+            f"{_part(portefeuille.PART_LIGNE)} par ligne, "
+            f"{_part(portefeuille.PART_SECTEUR)} par secteur) sont des habitudes "
+            "de prudence, pas des règles : ils disent où regarder.",
+            "**Votre fichier** s'ouvre dans un tableur. Vous pouvez aussi "
+            "l'écrire vous-même, avec les colonnes « symbole », « nombre » et "
+            "« prix_achat_fcfa ».",
+        )
+
+
 # --- 🔮 Prédictions ---------------------------------------------------------
-if onglets[2].open:
-    with onglets[2]:
+if onglets["predictions"].open:
+    with onglets["predictions"]:
         # Toute la page suit l'échéance choisie : le bilan, la météo, l'avance
         # et les frais d'un mois ne se lisent pas avec ceux d'un trimestre.
         choisi = st.segmented_control(
@@ -1516,27 +2437,30 @@ if onglets[2].open:
             _titre("🎯 Le devin a-t-il eu raison par le passé ?",
                    "Testé honnêtement : chaque année, il n'avait jamais vu les "
                    "séances sur lesquelles on le juge.")
-            c = st.columns(4)
-            _stat(c[0], "Bonnes réponses", _pct(precision),
-                  "en moyenne · une pièce : 50 %", (VIOLET, BLEU), "🎯", 1)
-            _stat(c[1], "Années au-dessus de 50 %", "",
-                  f"sur {len(periodes)} années de test", ("#059669", "#34d399"),
-                  "🏆", 2, nombre=annees_gagnees)
             demontree = bool(avantage.get("significatif"))
             if avantage.get("dates"):
                 sens = ("de mieux que le marché" if avantage["avantage"] >= 0
                         else "d'écart avec le marché")
-                _stat(c[2], "Avance de ses 10 favorites",
-                      _pct(avantage["avantage"], signe=True),
-                      f"{sens}, par {mots['unite']}, en moyenne"
-                      + ("" if demontree or echoue else " — pas démontrée"),
-                      (CYAN, TURQUOISE), "🚀", 3)
+                carte_avance = _stat(
+                    "Avance de ses 10 favorites",
+                    _pct(avantage["avantage"], signe=True),
+                    f"{sens}, par {mots['unite']}, en moyenne"
+                    + ("" if demontree or echoue else " — pas démontrée"),
+                    D_CYAN, "🚀", 3)
             else:
-                _stat(c[2], "Avance de ses favorites", "—",
-                      "pas encore mesurable", (CYAN, TURQUOISE), "🚀", 3)
+                carte_avance = _stat("Avance de ses favorites", "—",
+                                     "pas encore mesurable", D_CYAN, "🚀", 3)
             aller_retour = 2 * FRAIS_PAR_SENS / 100
-            _stat(c[3], "Frais d'un aller-retour", f"≈ {_pct(aller_retour)}",
-                  "achat + revente, chez une SGI", ("#e11d48", "#fb7185"), "💸", 4)
+            _grille([
+                _stat("Bonnes réponses", _pct(precision),
+                      "en moyenne · une pièce : 50 %", D_VIOLET, "🎯", 1),
+                _stat("Années au-dessus de 50\u00a0%", "",
+                      f"sur {len(periodes)} années de test", D_VERT, "🏆", 2,
+                      nombre=annees_gagnees),
+                carte_avance,
+                _stat("Frais d'un aller-retour", f"≈ {_pct(aller_retour)}",
+                      "achat + revente, chez une SGI", D_ROUGE, "💸", 4),
+            ], mini=240, telephone=150)
 
             # Plus l'échéance est longue, moins l'archive contient de périodes
             # indépendantes pour juger : une quarantaine de trimestres en onze
@@ -1600,7 +2524,7 @@ if onglets[2].open:
                        "Les actions échangées à la dernière séance, rangées en "
                        "trois groupes égaux selon l'avis du modèle. C'est un "
                        "classement relatif : même les ☀️ restent autour de 50 %.")
-                colonnes = st.columns(3)
+                cartes = []
                 groupes = [
                     ("☀️", "Plutôt favorable", HAUSSE, lambda r: r >= 2 / 3),
                     ("⛅", "Neutre", AMBRE, lambda r: 1 / 3 <= r < 2 / 3),
@@ -1609,10 +2533,11 @@ if onglets[2].open:
                     membres = probas[probas["rang_combine"].map(regle)]
                     puces = "".join(
                         f'<span class="puce-valeur" title="{html.escape(_nom(t))}" '
-                        f'style="background:{_rgba(teinte_g, .14)};color:{teinte_g}">'
+                        f'style="background:{_rgba(teinte_g, .14)};'
+                        f'color:{_encre(teinte_g)}">'
                         f'{html.escape(t)} · {_pct(p)}</span>'
                         for t, p in zip(membres["ticker"], membres["probabilite"]))
-                    colonnes[i].markdown(
+                    cartes.append(
                         f'<div class="carte anime d{i + 1}" style="border-top:6px '
                         f'solid {teinte_g};background:linear-gradient(180deg,'
                         f'{_rgba(teinte_g, .12)},{SURFACE} 55%)">'
@@ -1620,13 +2545,13 @@ if onglets[2].open:
                         f'<div style="font-weight:800;font-size:1.15rem">{mot}</div>'
                         f'<div style="color:{DOUX};font-size:.85rem;'
                         f'margin-bottom:.4rem">{len(membres)} actions</div>'
-                        f'{puces}</div>', unsafe_allow_html=True)
+                        f'{puces}</div>')
+                _grille(cartes, mini=300)
 
                 if not probas.empty:
                     meilleure = probas.iloc[0]
                     pire = probas.iloc[-1]
-                    st.write("")
-                    _html(
+                    _bloc(
                         '<div class="carte anime">'
                         f'<b>🥇 Le favori du devin : {html.escape(meilleure["ticker"])}'
                         f'</b> ({html.escape(_nom(meilleure["ticker"]))}), avec '
@@ -1644,7 +2569,7 @@ if onglets[2].open:
                                 lambda r: " ".join(_meteo_prevision(r)[:2])))
                         st.altair_chart(
                             alt.Chart(detail).mark_bar(
-                                cornerRadiusEnd=6, height=12).encode(
+                                cornerRadiusEnd=4, height=12).encode(
                                 x=alt.X("probabilite:Q", title="chances de faire "
                                         "mieux que la moitié du marché",
                                         scale=alt.Scale(domain=[0.4, 0.6]),
@@ -1689,21 +2614,21 @@ if onglets[2].open:
                 _titre("🪤 Le piège des frais",
                        "Pourquoi suivre le devin à la lettre ferait perdre de "
                        "l'argent.")
-                g, d = st.columns(2)
-                _stat(g, "Sans aucun frais",
-                      f"{_pct(mots['sans_frais'], signe=True)} / an",
-                      "de mieux que le marché, en suivant ses favorites chaque "
-                      f"{mots['unite']}", ("#059669", "#34d399"), "😃", 1)
-                _stat(d, "Avec des frais réalistes (1,5 % par opération)",
-                      f"{_pct(mots['avec_frais'], signe=True)} / an",
-                      "de moins bien que le marché : les frais dévorent l'avance",
-                      ("#e11d48", "#fb7185"), "😱", 2)
+                _grille([
+                    _stat("Sans aucun frais",
+                          f"{_pct(mots['sans_frais'], signe=True)} / an",
+                          "de mieux que le marché, en suivant ses favorites "
+                          f"chaque {mots['unite']}", D_VERT, "😃", 1),
+                    _stat("Avec des frais réalistes (1,5 % par opération)",
+                          f"{_pct(mots['avec_frais'], signe=True)} / an",
+                          "de moins bien que le marché : les frais dévorent "
+                          "l'avance", D_ROUGE, "😱", 2),
+                ], mini=320)
                 if avantage.get("dates") and avantage.get("avantage", 0) > 0:
                     a_rembourser = max(1, round(aller_retour / avantage["avantage"]))
                     duree = (f"{a_rembourser} "
                              + (mots["unite"] if a_rembourser == 1
                                 else mots["unites"]))
-                    st.write("")
                     _html(
                         '<div class="lecon anime">'
                         '<b>🧮 Le calcul qui tue :</b> ses favorites prennent en '
@@ -1728,7 +2653,6 @@ if onglets[2].open:
                     "jour.")
 
                 _titre("🤔 Alors, à quoi sert le devin ?")
-                c = st.columns(3)
                 usages = [
                     ("✅", "Un indice de plus", "Pour départager deux actions qui "
                      "vous plaisent pour d'autres raisons (dividende, facilité de "
@@ -1740,13 +2664,8 @@ if onglets[2].open:
                      "régulièrement, ce sont les dividendes d'actions gardées "
                      "longtemps.", VIOLET),
                 ]
-                for i, (emo, quoi, texte, teinte_u) in enumerate(usages):
-                    c[i].markdown(
-                        f'<div class="carte mot anime d{i + 1}" style="'
-                        f'border-left-color:{teinte_u};background:linear-gradient('
-                        f'120deg,{_rgba(teinte_u, .12)},{SURFACE} 70%)">'
-                        f'<div style="font-size:2rem">{emo}</div><h4>{quoi}</h4>'
-                        f'<p>{texte}</p></div>', unsafe_allow_html=True)
+                _grille([_mot(*usage, i) for i, usage in enumerate(usages, start=1)],
+                        mini=300)
 
             _legende(
                 "**Faire mieux que la moitié du marché** : sur la période, "
@@ -1782,16 +2701,16 @@ if onglets[2].open:
 
 
 # --- 💰 Dividendes ----------------------------------------------------------
-if onglets[3].open:
-    with onglets[3]:
+if onglets["dividendes"].open:
+    with onglets["dividendes"]:
         _html(
             '<div class="lecon anime"><b>💡 Le secret de la BRVM : '
             'les dividendes.</b><br>Chaque année, beaucoup de sociétés cotées '
             'reversent une partie de leurs bénéfices à leurs actionnaires. Sur '
-            'ce marché, c\'est la partie <b>la plus régulière</b> du gain : '
-            'en général 7 à 10 % du prix de l\'action par an ces dernières '
-            'années, alors que les prix, eux, montent et descendent sans '
-            'prévenir.</div>')
+            'ce marché, c\'est la partie <strong>la plus régulière</strong> du '
+            'gain : en général 7 à 10 % du prix de l\'action par an ces '
+            'dernières années, alors que les prix, eux, montent et descendent '
+            'sans prévenir.</div>')
 
         rendements = fondamentaux[fondamentaux["indicateur"] == "rendement"]
         if rendements.empty:
@@ -1804,71 +2723,97 @@ if onglets[3].open:
             _titre("📊 Le rendement typique, année après année",
                    "Rendement médian : la moitié des sociétés font mieux, "
                    "l'autre moitié moins bien.")
-            c = st.columns(len(typique))
-            palette = [(BLEU, CYAN), (VIOLET, ROSE), (ORANGE, AMBRE),
-                       ("#059669", "#34d399"), ("#e11d48", "#fb7185")]
-            for i, (colonne, ligne) in enumerate(zip(c, typique.itertuples())):
-                _stat(colonne, f"Exercice {ligne.annee}",
-                      _pct(ligne.valeur / 100), "de rendement médian",
-                      palette[i % len(palette)], "💰", i + 1)
+            palette = [D_BLEU, D_VIOLET, D_ORANGE, D_VERT, D_ROUGE]
+            _grille([
+                _stat(f"Exercice {ligne.annee}", _pct(ligne.valeur / 100),
+                      "de rendement médian", palette[i % len(palette)], "💰",
+                      i + 1)
+                for i, ligne in enumerate(typique.itertuples())
+            ], mini=200, telephone=140)
 
             exercice = rendements["date"].max()
             recent = (rendements[rendements["date"] == exercice]
                       .assign(nom=lambda t: t["ticker"].map(_nom),
-                              secteur=lambda t: t["ticker"].map(secteurs_par_valeur))
+                              secteur=lambda t: t["ticker"].map(secteurs_par_valeur),
+                              texte=lambda t: t["valeur"].map(
+                                  lambda v: _pct(v / 100)))
                       .sort_values("valeur", ascending=False))
             _titre(f"🏆 Les plus généreuses — exercice {exercice[:4]}",
                    "Dividende de l'année divisé par le prix de l'action.")
-            tete = recent.head(15)
-            st.altair_chart(
-                alt.Chart(tete).mark_bar(cornerRadiusEnd=8, height=20).encode(
-                    x=alt.X("valeur:Q", title="rendement du dividende (%)"),
-                    y=alt.Y("ticker:N", sort="-x", title=None,
-                            axis=alt.Axis(labelOverlap=False)),
-                    color=alt.Color("valeur:Q", legend=None, scale=alt.Scale(
-                        range=[AMBRE, ORANGE, ROSE, VIOLET])),
-                    tooltip=[alt.Tooltip("ticker:N", title="Symbole"),
-                             alt.Tooltip("nom:N", title="Société"),
-                             alt.Tooltip("valeur:Q", title="Rendement (%)",
-                                         format=".2f"),
-                             alt.Tooltip("secteur:N", title="Secteur")])
-                .properties(height=max(260, 28 * len(tete))), width="stretch")
+            st.altair_chart(_barres_etiquetees(
+                recent.head(15), "valeur", "ticker", "texte", AMBRE,
+                [alt.Tooltip("ticker:N", title="Symbole"),
+                 alt.Tooltip("nom:N", title="Société"),
+                 alt.Tooltip("valeur:Q", title="Rendement (%)", format=".2f"),
+                 alt.Tooltip("secteur:N", title="Secteur")]), width="stretch")
             st.caption("⚠️ Un rendement très élevé peut aussi venir d'un prix "
                        "qui s'est effondré, ou d'un versement exceptionnel. "
                        "Regardez toujours la fiche de la société avant de "
                        "conclure.")
 
         if not dividendes.empty:
+            # --- Le calendrier : quand, dans l'année ----------------------
+            mois_div = pd.to_datetime(dividendes["date_detachement"]).dt.month
+            par_mois = (mois_div.value_counts()
+                        .reindex(range(1, 13), fill_value=0))
+            # Les trois mois de suite les plus chargés.
+            fenetres = {m: int(par_mois.loc[m:m + 2].sum()) for m in range(1, 11)}
+            debut_f = max(fenetres, key=fenetres.get)
+            part_f = fenetres[debut_f] / max(int(par_mois.sum()), 1)
+            _titre("📆 Quand tombent les dividendes ?",
+                   f"Sur {len(dividendes)} détachements depuis "
+                   f"{dividendes['date_detachement'].min()[:4]}, {_part(part_f)} "
+                   f"ont eu lieu entre {pedagogie.MOIS[debut_f - 1]} et "
+                   f"{pedagogie.MOIS[debut_f + 1]}.")
+            calendrier = pd.DataFrame({
+                "mois": pedagogie.MOIS, "nombre": par_mois.to_numpy(),
+                "haut": [debut_f <= m <= debut_f + 2 for m in range(1, 13)],
+                "court": ["janv.", "févr.", "mars", "avr.", "mai", "juin",
+                          "juil.", "août", "sept.", "oct.", "nov.", "déc."]})
+            base_c = alt.Chart(calendrier).encode(
+                x=alt.X("court:N", sort=None, title=None,
+                        axis=alt.Axis(labelAngle=0, ticks=False,
+                                      labelOverlap=False)),
+                y=alt.Y("nombre:Q", title=None, axis=None,
+                        scale=alt.Scale(domain=[0, 1.12 * float(par_mois.max())])),
+                tooltip=[alt.Tooltip("mois:N", title="Mois"),
+                         alt.Tooltip("nombre:Q", title="Détachements")])
+            st.altair_chart((
+                base_c.mark_bar(cornerRadiusTopLeft=4, cornerRadiusTopRight=4,
+                                width=alt.RelativeBandSize(.62)).encode(
+                    color=alt.condition(alt.datum.haut, alt.value(AMBRE),
+                                        alt.value(_rgba(STABLE, .55))))
+                + base_c.transform_filter("datum.nombre > 0").mark_text(
+                    dy=-8, color=ENCRE, fontSize=12, fontWeight=600).encode(
+                        text="nombre:Q")).properties(height=210),
+                width="stretch")
+
             _titre("📅 Les derniers versements",
                    "Les dix détachements les plus récents, montants annoncés "
                    "par brvm.org (parfois avant impôt : ils peuvent différer "
                    "du dividende net des fiches).")
             derniers_v = (dividendes.sort_values("date_detachement",
                                                  ascending=False).head(10))
-            couleurs_v = [VIOLET, BLEU, CYAN, HAUSSE, AMBRE, ORANGE, ROSE,
-                          TURQUOISE, "#6366f1", "#e11d48"]
-            for debut in range(0, len(derniers_v), 5):
-                colonnes = st.columns(5)
-                for i, v in enumerate(derniers_v.iloc[debut:debut + 5].itertuples()):
-                    teinte_v = couleurs_v[(debut + i) % len(couleurs_v)]
-                    colonnes[i].markdown(
-                        f'<div class="carte anime d{i + 1}" style="border-top:'
-                        f'5px solid {teinte_v};margin-bottom:1rem;text-align:'
-                        f'center"><div style="font-weight:800;color:{teinte_v};'
-                        f'font-size:1.1rem">{_texte(v.ticker)}</div>'
-                        f'<div style="color:{DOUX};font-size:.75rem;'
-                        f'min-height:2.2em">{html.escape(_nom(v.ticker))}</div>'
-                        f'<div style="font-size:1.25rem;font-weight:800">'
-                        f'{pedagogie.montant(v.montant)}</div>'
-                        f'<div style="color:{DOUX};font-size:.8rem">par action, '
-                        f'le {pedagogie.jour(v.date_detachement)}</div></div>',
-                        unsafe_allow_html=True)
+            cartes = []
+            for i, v in enumerate(derniers_v.itertuples(), start=1):
+                teinte_v = _secteur(secteurs_par_valeur.get(v.ticker))[1]
+                cartes.append(
+                    f'<div class="carte anime d{min(i, 7)}" style="border-top:'
+                    f'5px solid {teinte_v};text-align:center;display:flex;'
+                    f'flex-direction:column"><div style="font-weight:800;'
+                    f'font-size:1.1rem">{_texte(v.ticker)}</div>'
+                    f'<div style="color:{DOUX};font-size:.75rem;flex:1">'
+                    f'{html.escape(_nom(v.ticker))}</div>'
+                    f'<div style="font-size:1.25rem;font-weight:800;'
+                    f'margin-top:.4rem">{pedagogie.montant(v.montant)}</div>'
+                    f'<div style="color:{DOUX};font-size:.8rem">par action, '
+                    f'le {pedagogie.jour(v.date_detachement)}</div></div>')
+            _grille(cartes, mini=190, telephone=140)
 
         # Le calculateur : la question que se pose vraiment un débutant.
         _titre("🧮 Combien rapporterait mon épargne ?",
                "Une estimation à partir du dernier dividende net connu.")
-        tous_div = (fondamentaux[fondamentaux["indicateur"] == "dividende"]
-                    .sort_values("date").groupby("ticker").last())
+        tous_div = _derniers_dividendes()
         prix_jour = (cours[cours["date"] == derniere]
                      .set_index("ticker")["cloture"])
         candidates = sorted(set(tous_div.index) & set(prix_jour.dropna().index))
@@ -1876,8 +2821,7 @@ if onglets[3].open:
             with st.container(border=True):
                 g, d = st.columns(2)
                 societe = g.selectbox(
-                    "Société", candidates,
-                    format_func=lambda t: f"{t} — {_nom(t)}",
+                    "Société", candidates, format_func=_choix,
                     key="calc_societe")
                 somme = d.number_input("Somme investie (FCFA)", min_value=10_000,
                                        max_value=1_000_000_000, value=500_000,
@@ -1890,15 +2834,16 @@ if onglets[3].open:
                 unitaire = p * (1 + FRAIS_PAR_SENS / 100)
                 actions = int(somme // unitaire) if unitaire > 0 else 0
                 gain = actions * div
-                r = st.columns(3)
-                _stat(r[0], "Actions achetées", f"{actions:,}".replace(",", " "),
-                      f"à {pedagogie.montant(p)} l'une, frais d'achat compris",
-                      (BLEU, CYAN), "🧾", 1)
-                _stat(r[1], "Dividende par an", pedagogie.montant(gain),
-                      f"{pedagogie.montant(div)} net par action (exercice "
-                      f"{annee_div})", ("#059669", "#34d399"), "💵", 2)
-                _stat(r[2], "Rendement", _pct(gain / somme if somme else 0),
-                      "de la somme investie", (VIOLET, ROSE), "📈", 3)
+                _grille([
+                    _stat("Actions achetées", _entier(actions),
+                          f"à {pedagogie.montant(p)} l'une, frais d'achat compris",
+                          D_BLEU, "🧾", 1),
+                    _stat("Dividende par an", pedagogie.montant(gain),
+                          f"{pedagogie.montant(div)} net par action (exercice "
+                          f"{annee_div})", D_VERT, "💵", 2),
+                    _stat("Rendement", _pct(gain / somme if somme else 0),
+                          "de la somme investie", D_VIOLET, "📈", 3),
+                ], mini=240, telephone=150)
                 st.caption("Dividende net d'impôt, tel que publié par "
                            "sikafinance. Rien ne garantit qu'il sera le même "
                            "l'an prochain : il dépend des bénéfices de la "
@@ -1917,8 +2862,10 @@ if onglets[3].open:
             "**Détachement** : le jour où le dividende quitte l'action pour "
             "votre compte. Le prix baisse d'autant ce jour-là : ce n'est pas "
             "une perte.",
-            "**Couleurs des barres** : plus la barre est chaude (vers le rose "
-            "et le violet), plus le rendement est élevé.",
+            "**Quand tombent les dividendes ?** : le nombre de détachements par "
+            "mois, toutes années réunies. En couleur, les trois mois de suite "
+            "les plus chargés. C'est une habitude, pas un calendrier : chaque "
+            "société annonce sa date.",
         )
 
 
@@ -1971,14 +2918,19 @@ LEXIQUE = [
      "montre le risque qu'on a réellement dû supporter.", BAISSE),
     ("Diversifier", "🧺", "Répartir son argent sur plusieurs actions et "
      "secteurs, pour ne pas tout perdre si une société va mal.", HAUSSE),
+    ("Portefeuille", "💼", "L'ensemble des actions que vous possédez. Voyez ce "
+     "qu'il vaut dans l'onglet du même nom.", VIOLET),
+    ("Plus-value", "⚖️", "Ce que vous gagnez en revendant plus cher que vous "
+     "n'avez payé, une fois les frais retirés. Plus bas, c'est une "
+     "moins-value.", HAUSSE),
     ("Capitalisation", "🏢", "La valeur totale d'une société en bourse : prix "
      "d'une action × nombre d'actions.", BLEU),
 ]
 
-if onglets[4].open:
-    with onglets[4]:
+if onglets["comprendre"].open:
+    with onglets["comprendre"]:
         _titre("🌍 La BRVM, c'est quoi ?")
-        _html(
+        _bloc(
             '<div class="carte anime"><p style="font-size:1.05rem;line-height:1.7;'
             'margin:0">La <b>Bourse Régionale des Valeurs Mobilières</b> est la '
             'bourse commune à huit pays d\'Afrique de l\'Ouest. Elle est '
@@ -2006,16 +2958,12 @@ if onglets[4].open:
             ("Patienter", "L'ordre s'exécute quand un vendeur accepte votre "
              "prix. Ensuite, encaissez les dividendes chaque année.", HAUSSE),
         ]
-        for debut in range(0, len(etapes), 3):
-            colonnes = st.columns(3)
-            for i, (titre, texte, teinte_e) in enumerate(etapes[debut:debut + 3]):
-                colonnes[i].markdown(
-                    f'<div class="carte etape anime d{i + 1}" '
-                    f'style="margin-bottom:1rem"><div class="num" style="'
-                    f'background:linear-gradient(135deg,{teinte_e},'
-                    f'{_rgba(teinte_e, .6)})">{debut + i + 1}</div><div>'
-                    f'<h4>{titre}</h4><p>{texte}</p></div></div>',
-                    unsafe_allow_html=True)
+        _grille([
+            f'<div class="carte etape anime d{i}"><div class="num" style="'
+            f'background:{_encre(teinte_e) if not SOMBRE else _rgba(teinte_e, .55)}'
+            f'">{i}</div><div><h4>{titre}</h4><p>{texte}</p></div></div>'
+            for i, (titre, texte, teinte_e) in enumerate(etapes, start=1)
+        ], mini=300)
         st.caption("Pour vendre, c'est le même chemin : un ordre de vente à "
                    "votre SGI, de préférence à cours limité.")
 
@@ -2033,18 +2981,13 @@ if onglets[4].open:
              "Acheter puis revendre coûte environ 2,5 à 3,5 %, et passe "
              "obligatoirement par une SGI.", ORANGE),
         ]
-        c = st.columns(3)
-        for i, (emo, titre, texte, teinte_r) in enumerate(regles):
-            c[i].markdown(
-                f'<div class="carte mot anime d{i + 1}" style="border-left-color:'
-                f'{teinte_r};background:linear-gradient(120deg,{_rgba(teinte_r, .12)},'
-                f'{SURFACE} 70%)"><div style="font-size:2rem">{emo}</div>'
-                f'<h4>{titre}</h4><p>{texte}</p></div>', unsafe_allow_html=True)
+        _grille([_mot(*regle, i) for i, regle in enumerate(regles, start=1)],
+                mini=300)
 
         _titre("🧠 Ce que onze ans de données nous apprennent")
         _html(
             '<div class="lecon anime" style="background:linear-gradient(120deg,'
-            f'{VIOLET},{BLEU})"><b>Personne ne sait prédire les prix avec '
+            '#6d28d9,#1d4ed8)"><b>Personne ne sait prédire les prix avec '
             'certitude.</b><br>Des centaines de méthodes ont été testées sur '
             'l\'historique depuis 2015. La meilleure — le devin de l\'onglet '
             '🔮 Prédictions — fait un peu mieux qu\'une pièce de monnaie, mais '
@@ -2056,24 +2999,22 @@ if onglets[4].open:
         _titre("📖 Le glossaire",
                f"{len(LEXIQUE)} mots expliqués simplement. Tapez un mot pour "
                "le retrouver.")
-        cherche = st.text_input("Chercher un mot", placeholder="🔍 ex. : "
-                                "dividende, SGI, volatilité…",
-                                label_visibility="collapsed",
-                                key="glossaire").strip().lower()
+        cherche = _sans_accent(st.text_input(
+            "Chercher un mot", placeholder="🔍 ex. : dividende, SGI, volatilité…",
+            label_visibility="collapsed", key="glossaire").strip())
         trouves = [m for m in LEXIQUE
-                   if not cherche or cherche in m[0].lower()
-                   or cherche in m[2].lower()]
+                   if not cherche or cherche in _sans_accent(m[0])
+                   or cherche in _sans_accent(m[2])]
         if not trouves:
             st.info("Aucun mot ne correspond. Essayez un autre terme.")
-        for debut in range(0, len(trouves), 4):
-            c = st.columns(4)
-            for i, (mot, emo, definition, teinte_l) in enumerate(
-                    trouves[debut:debut + 4]):
-                c[i].markdown(
-                    f'<div class="carte mot anime d{i + 1}" '
-                    f'style="border-left-color:{teinte_l};margin-bottom:1rem">'
-                    f'<h4 style="color:{teinte_l} !important">{emo} {mot}</h4>'
-                    f'<p>{definition}</p></div>', unsafe_allow_html=True)
+        else:
+            _grille([
+                f'<div class="carte mot anime d{min(i, 7)}" '
+                f'style="border-left-color:{teinte_l}">'
+                f'<h4 style="color:{_encre(teinte_l)} !important">{emo} {mot}</h4>'
+                f'<p>{definition}</p></div>'
+                for i, (mot, emo, definition, teinte_l) in enumerate(trouves, start=1)
+            ], mini=250, etirer=False)
 
         _titre("🎨 Les couleurs et symboles de l'application")
         symboles = [
@@ -2086,19 +3027,18 @@ if onglets[4].open:
             ("☀️⛅🌧️", "Météo", "Du marché du jour, ou de la prévision.", BLEU),
             ("🪙", "Pile ou face", "50 % : le hasard, la référence à battre.",
              VIOLET),
+            ("💰", "Détachement", "Un dividende versé, sur la courbe d'un prix.",
+             AMBRE),
         ]
-        for debut in range(0, len(symboles), 4):
-            c = st.columns(4)
-            for i, (signe, mot, texte, teinte_s) in enumerate(
-                    symboles[debut:debut + 4]):
-                c[i].markdown(
-                    f'<div class="carte anime d{i + 1}" style="margin-bottom:1rem;'
-                    f'display:flex;gap:.8rem;align-items:center">'
-                    f'<div style="font-size:1.6rem;color:{teinte_s};'
-                    f'font-weight:800;min-width:2.2rem;text-align:center">'
-                    f'{signe}</div><div><b>{mot}</b><div style="color:{DOUX};'
-                    f'font-size:.85rem">{texte}</div></div></div>',
-                    unsafe_allow_html=True)
+        _grille([
+            f'<div class="carte anime d{min(i, 7)}" style="'
+            f'display:flex;gap:.8rem;align-items:center">'
+            f'<div style="font-size:1.6rem;color:{_encre(teinte_s)};'
+            f'font-weight:800;min-width:2.2rem;text-align:center">'
+            f'{signe}</div><div><b>{mot}</b><div style="color:{DOUX};'
+            f'font-size:.85rem">{texte}</div></div></div>'
+            for i, (signe, mot, texte, teinte_s) in enumerate(symboles, start=1)
+        ], mini=300)
 
         st.warning("**Ceci n'est pas un conseil en investissement.** Cette "
                    "application décrit ce qui s'est passé et donne des "
@@ -2106,3 +3046,13 @@ if onglets[4].open:
                    "passer. Les données viennent de brvm.org et sont archivées "
                    "chaque soir de séance. Avant tout achat, parlez-en à votre "
                    "SGI.")
+
+
+# --- Pied de page ---------------------------------------------------------
+_html(
+    '<div class="pied">Prix de clôture relevés sur brvm.org et archivés chaque '
+    f'soir de séance, depuis le {pedagogie.jour(dates[0])} ; dividendes nets : '
+    'sikafinance. <b>Ceci n\'est pas un conseil en investissement.</b><br>'
+    'Code et données ouverts : '
+    '<a href="https://github.com/blakro/brvm" target="_blank" rel="noopener">'
+    'github.com/blakro/brvm</a></div>')

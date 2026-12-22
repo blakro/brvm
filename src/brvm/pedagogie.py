@@ -34,6 +34,9 @@ def montant(valeur: float | None, unite: str = "FCFA") -> str:
     « 12,3 M FCFA » plutôt que « 12345678 » : sur des volumes qui vont de
     quelques milliers à quelques milliards, compter les chiffres à l'œil est
     la façon la plus courante de se tromper d'un facteur mille.
+
+    Les espaces sont INSÉCABLES : au bord d'une carte étroite, « 14 000 FCFA »
+    se coupait en « 14 » puis « 000 FCFA », et se lisait quatorze.
     """
     if valeur is None or valeur != valeur:  # NaN
         return "—"
@@ -41,10 +44,12 @@ def montant(valeur: float | None, unite: str = "FCFA") -> str:
     signe = "-" if valeur < 0 else ""
     reste = abs(valeur)
     if reste >= 1e9:
-        return f"{signe}{reste / 1e9:.1f} Md {unite}".replace(".", ",")
-    if reste >= 1e6:
-        return f"{signe}{reste / 1e6:.1f} M {unite}".replace(".", ",")
-    return f"{signe}{reste:,.0f} {unite}".replace(",", " ")
+        brut = f"{reste / 1e9:.1f} Md {unite}".replace(".", ",")
+    elif reste >= 1e6:
+        brut = f"{reste / 1e6:.1f} M {unite}".replace(".", ",")
+    else:
+        brut = f"{reste:,.0f} {unite}".replace(",", " ")
+    return signe + brut.strip().replace(" ", "\u00a0")
 
 
 def pourcentage(valeur: float | None, signe: bool = True) -> str:

@@ -1,10 +1,30 @@
 # L'app suit le thème clair ou sombre du navigateur. La couleur d'accent
 # (curseurs, cases, sélection) est le violet du bandeau d'accueil.
+#
+# La police est déclarée ICI et non dans la feuille de style de l'app : posée
+# en CSS, elle n'atteignait que les champs de saisie, et tout le reste
+# s'affichait dans la police par défaut de Streamlit. Les tableaux et les
+# graphiques, dessinés hors du CSS, ne la reçoivent aussi que par ce chemin.
+[theme]
+font = "Plus Jakarta Sans:https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+baseRadius = "large"
+
+# Les mêmes fonds et encres que `FOND`, `SURFACE` et `ENCRE` dans
+# `streamlit_app.py` : sans eux, les tableaux gardaient ceux de Streamlit, et
+# le mode sombre posait un tableau brun sur une page bleu nuit.
 [theme.light]
 primaryColor = "#7c3aed"
+backgroundColor = "#f6f7fb"
+secondaryBackgroundColor = "#ffffff"
+textColor = "#0f172a"
+borderColor = "#dfe3ec"
 
 [theme.dark]
 primaryColor = "#8b5cf6"
+backgroundColor = "#0b1020"
+secondaryBackgroundColor = "#141a2e"
+textColor = "#f1f5f9"
+borderColor = "#2a3350"
 
 [server]
 headless = true
