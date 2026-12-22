@@ -15,7 +15,7 @@ Ce qui est testé ici est donc l'ÉTAT, pas le calcul :
 
 1. l'app se rend sans lever, ce qui n'est pas acquis — un `st.tabs` mal
    employé lève au démarrage et emporte toute la page ;
-2. chacun des cinq onglets se rend, et va au bout de son contenu ;
+2. chacun des sept onglets se rend, et va au bout de son contenu ;
 3. la séance lue en direct TIENT à travers les relances ;
 4. l'onglet ouvert et la société affichée tiennent aussi, y compris quand
    la session est vidée et que seule l'URL subsiste ;
@@ -27,7 +27,12 @@ Ce qui est testé ici est donc l'ÉTAT, pas le calcul :
    les deux onglets, au lieu d'afficher le classement de secours ;
 8. un chiffre animé vaut sa cible même quand l'animation est coupée ;
 9. une ligne cliquée dans le tableau de la séance ouvre la fiche de sa
-   société.
+   société ;
+10. la période de l'accueil change toute la page, et pas son seul titre ;
+11. une comparaison se relit dans l'URL, et ses mesures sont celles des
+    fiches ;
+12. le portefeuille survit à un détour par un autre onglet, et n'entre
+    JAMAIS dans l'URL, que le lecteur partage.
 
 Le réseau n'est jamais touché : `brvm_org.lire_cote` est remplacé par une
 séance fabriquée, comme le reste de la suite travaille sur les captures de
@@ -154,13 +159,15 @@ def test_l_app_se_rend_sans_lever(lanceur):
 
 @pytest.mark.parametrize("onglet, libelle", [
     ("action", "🔎 Une action"),
+    ("comparer", "⚖️ Comparer"),
+    ("portefeuille", "💼 Portefeuille"),
     ("predictions", "🔮 Prédictions"),
     ("dividendes", "💰 Dividendes"),
     ("comprendre", "🎓 Comprendre"),
 ])
 def test_chaque_onglet_se_rend_sans_lever(lanceur, onglet, libelle):
     """Le corps des onglets fermés n'est pas exécuté : un rendu par défaut
-    ne prouve rien des trois autres."""
+    ne prouve rien des autres."""
     at = _app(lanceur)
     at.query_params["onglet"] = onglet
     at.run()
@@ -471,6 +478,188 @@ def test_le_glossaire_se_filtre(lanceur):
     textes = _textes(at)
     assert "Dividende</h4>" in textes
     assert "Volatilité</h4>" not in textes
+
+
+def test_le_glossaire_se_cherche_sans_les_accents(lanceur):
+    """Sur un clavier de téléphone, personne ne tape « volatilité »."""
+    at = _app(lanceur)
+    at.query_params["onglet"] = "comprendre"
+    at.run()
+    at.text_input(key="glossaire").set_value("volatilite").run()
+    assert "Volatilité</h4>" in _textes(at)
+
+
+def _nombre_de(at: AppTest, libelle: str) -> int:
+    carte = re.search(rf'class="label">{libelle}</div>.*?class="lecteur">(\d+)<',
+                      _textes(at))
+    assert carte, f"carte « {libelle} » absente"
+    return int(carte.group(1))
+
+
+def test_la_periode_de_l_accueil_change_toute_la_page(lanceur):
+    """Un titre « Mois difficile » au-dessus des hausses du jour serait
+    pire que pas de période du tout : les cartes, les palmarès et le tableau
+    doivent venir du même calcul."""
+    from brvm import db, fiche, fractionnement
+
+    archives = [db.charger_archive(nom) for nom in (
+        "cours", "dividendes", "fondamentaux", "fractionnements")]
+    attendu = fiche.variations(fractionnement.ajuster(*archives)["cours"], 21)
+
+    at = _app(lanceur).run()
+    at.segmented_control(key="periode_accueil").set_value(21).run()
+    assert not at.exception, [str(e) for e in at.exception]
+    textes = _textes(at)
+    assert re.search(r"Bon mois|Mois difficile|Mois partagé", textes)
+    assert _nombre_de(at, "Montent") == int((attendu["variation"] > 0).sum())
+    assert _nombre_de(at, "Baissent") == int((attendu["variation"] < 0).sum())
+
+    affiche = at.dataframe[0].value.set_index("ticker")["variation"]
+    calcule = attendu.set_index("ticker")["variation"]
+    assert (affiche - calcule.reindex(affiche.index)).abs().max() < 1e-12
+
+    # Et elle tient au retour d'un autre onglet.
+    at.session_state["onglet"] = "🎓 Comprendre"
+    at.run()
+    at.session_state["onglet"] = "🏠 Aujourd'hui"
+    at.run()
+    assert at.segmented_control(key="periode_accueil").value == 21
+
+
+def test_le_tableau_de_l_accueil_se_filtre(lanceur):
+    """Par nom, sans accent, ou par secteur — et une recherche sans résultat
+    le dit au lieu de montrer un tableau vide."""
+    at = _app(lanceur).run()
+    at.text_input(key="cherche_societe").set_value("telecom").run()
+    assert set(at.dataframe[0].value["secteur"]) == {"Télécommunications"}
+    at.text_input(key="cherche_societe").set_value("sonatel").run()
+    assert at.dataframe[0].value["ticker"].tolist() == ["SNTS"]
+    at.text_input(key="cherche_societe").set_value("xyzxyz").run()
+    assert not at.exception, [str(e) for e in at.exception]
+    assert not at.dataframe
+    assert any("Aucune action ne correspond" in i.value for i in at.info)
+
+
+def test_une_comparaison_se_relit_dans_l_URL(lanceur):
+    """Le lien partagé rouvre les mêmes actions ; un symbole inconnu ou
+    répété n'y fait pas tomber la page."""
+    at = _app(lanceur)
+    at.query_params["onglet"] = "comparer"
+    at.query_params["comparer"] = "SNTS,NEXISTEPAS,SGBC,SNTS"
+    at.run()
+    assert not at.exception, [str(e) for e in at.exception]
+    assert at.multiselect(key="comparees").value == ["SNTS", "SGBC"]
+    assert at.query_params["comparer"] in ("SNTS,SGBC", ["SNTS,SGBC"])
+
+    textes = _textes(at)
+    for attendu in ("Même somme, même jour de départ", "Ce qui les distingue",
+                    "Côte à côte", "Facile à revendre ?"):
+        assert attendu in textes, f"« {attendu} » absent"
+    assert not re.search(r"\bnan\b|\bNone\b", re.sub(r"<[^>]+>", " ", textes))
+
+
+def test_comparer_demande_au_moins_deux_actions(lanceur):
+    at = _app(lanceur)
+    at.query_params["onglet"] = "comparer"
+    at.query_params["comparer"] = "SNTS"
+    at.run()
+    assert not at.exception, [str(e) for e in at.exception]
+    assert any("au moins deux" in i.value for i in at.info)
+    assert "Ce qui les distingue" not in _textes(at)
+
+
+def test_la_comparaison_dit_ce_que_disent_les_fiches(lanceur):
+    """Mêmes mesures, mêmes seuils : le dividende affiché dans le tableau
+    est celui de la fiche, au même niveau."""
+    at = _app(lanceur)
+    at.query_params["onglet"] = "comparer"
+    at.query_params["comparer"] = "SNTS,ORAC"
+    at.run()
+    rangee = re.search(r'💰 Dividende</th><td><b>([^<]+)</b> (\S+?)<',
+                       _textes(at))
+    assert rangee, "la ligne des dividendes est absente du tableau"
+
+    at.query_params["valeur"] = "SNTS"
+    at.session_state["onglet"] = "🔎 Une action"
+    at.run()
+    point = re.search(r'Dividendes \?</span><span[^>]*>(\S+) .*?'
+                      r'class="chiffre"[^>]*>([^<]+)<', _textes(at))
+    assert point, "le point « Dividendes ? » est absent de la fiche"
+    assert (rangee.group(1), rangee.group(2)) == (point.group(2), point.group(1))
+
+
+def test_le_bouton_comparer_part_de_la_fiche(lanceur):
+    """Il change d'onglet et garde l'action en tête, avec deux autres du
+    même secteur quand il y en a."""
+    at = _app(lanceur)
+    at.query_params["onglet"] = "action"
+    at.query_params["valeur"] = "ORAC"
+    at.run()
+    at.button(key="vers_comparer").click().run()
+    assert not at.exception, [str(e) for e in at.exception]
+    assert at.session_state["onglet"] == "⚖️ Comparer"
+    choisies = at.multiselect(key="comparees").value
+    assert choisies[0] == "ORAC" and len(set(choisies)) == 3
+
+
+def _avec_portefeuille(at: AppTest, lignes: list[tuple]) -> AppTest:
+    import pandas as pd
+
+    from brvm import portefeuille
+
+    at.session_state["mes_lignes"] = pd.DataFrame(
+        lignes, columns=portefeuille.COLONNES)
+    at.query_params["onglet"] = "portefeuille"
+    return at.run()
+
+
+def test_le_portefeuille_survit_a_un_detour_et_ne_va_pas_dans_l_URL(lanceur):
+    """DEUX PROMESSES FAITES AU LECTEUR. L'éditeur perd ses modifications
+    quand son onglet se ferme : le portefeuille doit revenir quand même. Et
+    l'adresse de la page se partage — une fiche, une comparaison — : ce qu'il
+    possède n'a rien à y faire."""
+    at = _avec_portefeuille(_app(lanceur), [("SNTS", 137.0, 2500.0),
+                                            ("SGBC", 11.0, float("nan"))])
+    assert not at.exception, [str(e) for e in at.exception]
+    avant = re.search(r"Valeur aujourd'hui</div>.*?</div>", _textes(at)).group(0)
+    assert _nombre_de(at, "Sociétés") == 2
+    assert "1 ligne sans prix" in _textes(at)
+
+    at.session_state["onglet"] = "🎓 Comprendre"
+    at.run()
+    at.session_state["onglet"] = "💼 Portefeuille"
+    at.run()
+    assert not at.exception, [str(e) for e in at.exception]
+    assert avant in _textes(at), "le portefeuille s'est perdu en route"
+    assert set(at.query_params) <= {"onglet", "valeur", "comparer"}
+    assert "137" not in str(dict(at.query_params))
+
+
+def test_un_portefeuille_vide_invite_a_commencer(lanceur):
+    at = _app(lanceur)
+    at.query_params["onglet"] = "portefeuille"
+    at.run()
+    assert not at.exception, [str(e) for e in at.exception]
+    assert any("Ajoutez une première ligne" in i.value for i in at.info)
+    at.button(key="exemple").click().run()
+    assert not at.exception, [str(e) for e in at.exception]
+    assert _nombre_de(at, "Sociétés") == 3
+    at.button(key="effacer").click().run()
+    assert any("Ajoutez une première ligne" in i.value for i in at.info)
+
+
+def test_les_reglages_des_graphiques_sont_appliques(lanceur):
+    """LE DÉFAUT DES « 4.8k ». Le thème des graphiques posait ses clés à la
+    racine au lieu de les ranger sous « config » : Vega les ignorait toutes,
+    et les axes s'écrivaient à l'anglaise. Rien ne levait."""
+    import altair as alt
+    import pandas as pd
+
+    _app(lanceur).run()
+    dessin = alt.Chart(pd.DataFrame({"a": [1]})).mark_bar().encode(x="a:Q") \
+        .to_dict()
+    assert dessin["config"]["locale"]["number"]["decimal"] == ","
+    assert dessin["config"]["locale"]["time"]["months"][0] == "janvier"
 
 
 # DERNIERS DU FICHIER, ET CE N'EST PAS UN HASARD. La fixture ci-dessous vide

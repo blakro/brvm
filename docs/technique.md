@@ -750,7 +750,7 @@ ne peut lire ne protège personne.
 
 - **Chaque onglet finit par sa légende** : ce que veulent dire ses
   couleurs, ses icônes et ses chiffres.
-- **Un glossaire de 24 mots**, avec recherche, dans l'onglet 🎓 Comprendre,
+- **Un glossaire de 26 mots**, avec recherche, dans l'onglet 🎓 Comprendre,
   à côté d'un guide « acheter sa première action en 6 étapes ».
 - **La couleur ne porte jamais seule une information** : vert ▲ et
   rouge ▼, ✅ 🟡 ⚠️ dans la fiche d'une action, ☀️ ⛅ 🌧️ pour la météo.
@@ -776,7 +776,9 @@ avant.
 ```
 README.md                 la présentation pour tous
 docs/technique.md         ce document
+docs/images/              les captures d'écran du README
 streamlit_app.py          l'application web (point d'entrée)
+.streamlit/config.toml    son thème : police, arrondis, couleurs clair et sombre
 config.exemple.toml       configuration commentée, à copier si besoin
 pyproject.toml            dépendances et métadonnées du paquet
 requirements.txt          dépendances lues par Streamlit Community Cloud
@@ -806,6 +808,8 @@ src/brvm/
   qualite.py                détection des anomalies d'archive
   fractionnement.py         fractionnements : détection et cours ajustés
   pedagogie.py              montants, dates et pourcentages en français
+  fiche.py                  les mesures d'une action, d'une période, d'une comparaison
+  portefeuille.py           lignes saisies, valeur, gain net, concentration, fichier
   ingestion/
     brvm_org.py               la cote du jour
     sikafinance.py            l'historique
@@ -833,15 +837,17 @@ se reconstruit à partir des CSV. Voir
 Elle tourne sur **Streamlit Community Cloud**, gratuitement, et se met à
 jour toute seule à chaque nouvelle donnée versée dans le dépôt.
 
-**Cinq onglets**, pensés pour qu'un débutant ait le maximum d'informations
+**Sept onglets**, pensés pour qu'un débutant ait le maximum d'informations
 avant d'acheter ou de vendre :
 
 | Onglet | Ce qu'on y voit |
 |---|---|
-| 🏠 **Aujourd'hui** | La météo du marché, les plus fortes hausses et baisses, les secteurs, toutes les actions de la séance. |
-| 🔎 **Une action** | Le prix et son évolution ; une fiche en six points (revente, agitation, pire chute, position sur l'année, dividendes, frais) ; un simulateur d'achat ; les dividendes ; la prévision du modèle pour le mois et pour le trimestre qui viennent. |
+| 🏠 **Aujourd'hui** | La météo du marché sur la période choisie (séance, semaine, mois, six mois, un an), les plus fortes hausses et baisses, les plus échangées, les secteurs, toutes les actions avec recherche, filtre et export. |
+| 🔎 **Une action** | Le prix et son évolution, extrêmes et détachements marqués, l'argent échangé dessous ; une fiche en six points (revente, agitation, pire chute, position sur l'année, dividendes, frais) ; un simulateur d'achat ; les dividendes ; la prévision du modèle pour le mois et pour le trimestre qui viennent. |
+| ⚖️ **Comparer** | De 2 à 4 actions : 100 000 FCFA placés le même jour dans chacune, ce qui les distingue, les mesures de leurs fiches côte à côte. |
+| 💼 **Portefeuille** | Les actions du lecteur : valeur, gain net de frais, dividendes d'une année, poids de la plus grosse ligne et du plus gros secteur, fichier à garder et à recharger. |
 | 🔮 **Prédictions** | Le modèle de `prediction.py`, au choix pour le mois ou le trimestre qui vient : météo de chaque action, bilan hors échantillon contre une pièce de monnaie, avance de ses favorites (signalée quand elle n'est pas démontrée), et le piège des frais. |
-| 💰 **Dividendes** | Rendements médians par exercice, les plus généreuses, les derniers détachements, un calculateur d'épargne. |
+| 💰 **Dividendes** | Rendements médians par exercice, les plus généreuses, les mois où tombent les détachements, les derniers en date, un calculateur d'épargne. |
 | 🎓 **Comprendre** | Guide pour débuter, règles du marché, glossaire avec recherche, couleurs et symboles. |
 
 Les dividendes viennent de deux sources qui ne suivent pas la même
@@ -849,6 +855,52 @@ convention : le dividende **net** de sikafinance (`fondamentaux.csv`), qui
 sert aux rendements et aux calculs, et le montant annoncé au détachement
 par brvm.org (`dividendes.csv`). L'app étiquette chacun et ne les mélange
 pas — voir `qualite.desaccords`.
+
+### Une mesure ne s'écrit qu'une fois
+
+« Facile à revendre ? », « prix agité ? », « pire chute ? » s'affichent
+sur la fiche d'une action, dans la comparaison et, pour la revente, dans le
+portefeuille. Leurs calculs et leurs seuils sont donc dans
+`brvm/fiche.py`, et non dans l'écran : la même action ne peut pas être
+« correcte » dans un onglet et « à surveiller » dans l'autre.
+
+Ces fonctions **se taisent quand l'historique manque** :
+
+- **Sur une période**, la variation part du dernier prix connu avant le
+  départ, à dix séances près. Une valeur introduite depuis, ou qui n'a pas
+  coté depuis plus longtemps, n'a pas de variation. D'une séance à la
+  suivante, aucun report : une valeur absente la veille n'a pas « varié du
+  jour ».
+- **Une comparaison part du même jour pour toutes**, celui de la plus
+  récente. Faire partir chaque courbe de sa première cotation comparerait
+  des époques. L'app dit quelle action a raccourci la période.
+- **« Les plus échangées »** proposées par défaut se jugent sur la séance
+  médiane des trois derniers mois, pas sur le total : un seul bloc ne rend
+  pas une action facile à revendre.
+
+### Le portefeuille ne quitte pas la visite
+
+Ce que quelqu'un possède n'a pas à être écrit par une app sans compte ni
+mot de passe. Le portefeuille vit dans la session Streamlit : ni fichier
+sur le serveur, ni base, **ni URL** — l'adresse de la page se partage, et le
+lecteur l'enverrait sans savoir ce qu'elle contient. En contrepartie il
+disparaît avec l'onglet du navigateur ; le fichier à télécharger prend le
+relais (`symbole;nombre;prix_achat_fcfa`, lisible dans un tableur).
+
+- **Le gain est net de frais des deux côtés** : ce qui resterait en
+  vendant au dernier prix, moins ce qui a été payé, au taux par sens du
+  backtest (1,5 % : courtage et écart de prix). Même convention que le « prix pour ne rien perdre » du
+  simulateur. Les dividendes déjà reçus n'y sont pas, et l'app le dit.
+- **Rien n'est écarté en silence.** Symbole inconnu, quantité négative ou
+  illisible : la ligne sort du calcul et s'affiche. Une ligne sans prix
+  d'achat compte dans la valeur, pas dans le gain.
+- **Deux achats de la même action se réunissent** à leur prix moyen — sans
+  prix dès qu'un des deux manque.
+- **Un fractionnement récent est rappelé** : 10 actions SONATEL achetées
+  avant le 26 octobre 2026 en font 100, au prix divisé par 10.
+- **Les seuils de concentration** (40 % sur une société, 60 % sur un
+  secteur, moins de cinq sociétés) sont des repères de prudence, pas des
+  résultats mesurés sur ce marché.
 
 ### La météo du devin : le mois et le trimestre, pas la semaine
 
@@ -968,9 +1020,17 @@ Streamlit rejoue tout le script à chaque clic :
 
 - **L'onglet et la société ne se perdent pas.** Ils sont retenus d'une
   relance à l'autre et écrits dans l'URL : `?onglet=predictions`, ou
-  `?onglet=action&valeur=SNTS` pour partager une fiche.
+  `?onglet=action&valeur=SNTS` pour partager une fiche, ou
+  `?onglet=comparer&comparer=SNTS,ORAC` pour une comparaison. Un symbole
+  inconnu ou répété y est ignoré.
 - **L'échéance de la prévision tient aussi**, d'un onglet à l'autre : le
-  mois ou le trimestre choisi dans 🔮 Prédictions reste choisi.
+  mois ou le trimestre choisi dans 🔮 Prédictions reste choisi. La période
+  de l'accueil, les actions comparées et le portefeuille aussi.
+- **Le tableau du portefeuille a deux mémoires.** `st.data_editor` rejoue
+  les modifications du lecteur sur son tableau de départ, et les oublie
+  quand son onglet se ferme. Le point de départ ne bouge donc pas tant que
+  l'éditeur est affiché — chaque frappe serait sinon appliquée deux fois —,
+  et repart du dernier état connu à la réouverture.
 - **Un clic sur une ligne ouvre la fiche.** Dans le tableau de la séance
   comme dans le détail des prédictions, cliquer n'importe quelle cellule
   d'une ligne ouvre 🔎 Une action sur cette société. Le tableau est rendu
@@ -993,8 +1053,33 @@ dépendent pas : leur valeur finale est leur valeur de base, et l'animation
 ne fait que partir de zéro. Ce n'était pas le cas, et l'accueil annonçait
 alors « 0 actions en hausse » au-dessus d'une barre qui en comptait 9.
 
-Sur un téléphone, les cinq onglets passent sur plusieurs lignes plutôt que
-de défiler hors de l'écran, et les cartes empilées gardent leur écart.
+**Une couleur qui se voit n'est pas une couleur qui se lit.** En texte sur
+fond blanc, le vert de hausse n'avait que 2,5 de contraste et l'ambre 2,2,
+quand la recommandation WCAG demande 4,5. Les teintes vives restent aux
+barres et aux liserés ; tout texte coloré passe par `_encre`, qui rend une
+encre du même ton. Les dégradés des cartes ont été foncés de même.
+
+**Dans un graphique, une teinte désigne une chose.** Les barres d'un
+classement ont toutes la même : leur longueur dit déjà la grandeur, et leur
+valeur est écrite au bout. Dans la comparaison, la couleur suit la société,
+pas son rang — en retirer une ne repeint pas les autres —, et les quatre
+teintes restent distinctes pour les daltonismes courants. Le prix et
+l'argent échangé ont chacun leur graphique plutôt que deux échelles sur le
+même.
+
+**Le thème des graphiques n'était pas appliqué.** Ses réglages étaient
+posés à la racine au lieu d'être rangés sous `config` ; Vega les ignorait
+sans rien dire, d'où des « 4.8k » et des mois anglais. De même, la police
+n'atteignait que les champs de saisie : elle est maintenant déclarée dans
+`.streamlit/config.toml`.
+
+### Sur un téléphone
+
+Les sept onglets passent sur plusieurs lignes plutôt que de défiler hors de
+l'écran. Les petites cartes se rangent par deux, les palmarès s'arrêtent au
+troisième, et la comparaison défile dans son cadre, noms des mesures fixes.
+Un montant ne se coupe jamais : ses espaces sont insécables, et le chiffre
+d'une carte rétrécit avec elle.
 
 ### Redéployer l'application
 
@@ -1004,7 +1089,7 @@ de défiler hors de l'écran, et les cartes empilées gardent leur écart.
 3. Déployez. Les dépendances sont lues dans `requirements.txt`.
 
 L'app **ne lit que les CSV versionnés**. Elle n'écrit rien et ne conserve
-aucun état — sur un hébergeur gratuit, le conteneur redémarre quand il
+aucun état d'une visite à l'autre — sur un hébergeur gratuit, le conteneur redémarre quand il
 veut et son disque ne survit pas. Y stocker des données donnerait une app
 affichant ce que personne ne peut retrouver ailleurs.
 
@@ -1576,6 +1661,23 @@ BENIN à la BIIC Bénin ne se verrait jamais. Dès que deux candidats
 correspondent, l'appariement refuse et la ligne est signalée plutôt
 qu'écrite.
 
+`test_app.py` lance la vraie application, onglet par onglet, sur l'archive
+versionnée : elle ne doit ni lever, ni afficher un `nan`, ni perdre l'onglet
+ouvert au clic suivant. C'est de loin le plus long ; pour aller plus vite,
+lancez-le à part, à côté du reste :
+
+```bash
+pytest tests/test_app.py
+```
+
+```bash
+pytest --ignore=tests/test_app.py
+```
+
+`test_fiche.py` et `test_portefeuille.py` vérifient, sur des cours écrits à
+la main, ce que l'app doit **refuser** de calculer et les lignes qu'elle
+doit signaler.
+
 ### Configuration
 
 Tout a une valeur par défaut utilisable ; `config.toml` à la racine est
@@ -1589,7 +1691,7 @@ d'environnement priment :
 
 ### Licence
 
-MIT — voir [LICENSE](LICENSE).
+MIT — voir [LICENSE](../LICENSE).
 
 ---
 
