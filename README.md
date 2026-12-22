@@ -65,23 +65,23 @@ action fasse **mieux que la moitié du marché** pendant **le mois qui vient**
 part pour chaque échéance : les deux avis restent proches, mais peuvent
 différer.
 
-- **Une pièce de monnaie ferait 50 %.** Le modèle donne entre 44 % et 54 %
+- **Une pièce de monnaie ferait 50 %.** Le modèle donne entre 44 % et 55 %
   environ : un léger penchant, jamais une certitude.
-- **Il a fait mieux qu'une pièce 9 années sur 10**, aux deux échéances,
-  quand on l'a testé sur des années qu'il n'avait jamais vues — avec
-  environ 52 bonnes réponses sur 100.
+- **Il a fait mieux qu'une pièce 9 années sur 10** au mois, et 8 sur 10 au
+  trimestre, quand on l'a testé sur des années qu'il n'avait jamais vues —
+  avec environ 53 bonnes réponses sur 100.
 - **Mais les frais l'emportent.** Un achat suivi d'une revente coûte
   environ 3 %, bien plus que l'avance de ses favorites :
 
   | | Le mois qui vient | Le trimestre qui vient |
   |---|---|---|
-  | Avance de ses 10 favorites | +0,6 % par mois | +0,8 % par trimestre, **pas démontrée** |
-  | Suivre ses favorites, sans frais | +4 % par an | +3 % par an |
-  | … avec des frais réalistes | **−15 % par an** | **−4 % par an** |
+  | Avance de ses 10 favorites | +0,6 % par mois | +1,4 % par trimestre, **pas démontrée** |
+  | Suivre ses favorites, sans frais | +5 % par an | +4 % par an |
+  | … avec des frais réalistes | **−12 % par an** | **−3 % par an** |
 
 Pourquoi pas la semaine prochaine ? C'est là que le modèle classe le mieux,
 mais une météo de la semaine invite à acheter et vendre chaque semaine, et
-c'est ce que les frais punissent le plus : **−38 % par an**.
+c'est ce que les frais punissent le plus : **−35 % par an**.
 
 Et si un jour le modèle ne faisait plus ses preuves à une échéance, l'app
 le dirait : « 🤐 le devin se tait », sans météo, plutôt qu'un avis qu'il ne

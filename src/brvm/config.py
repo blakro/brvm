@@ -101,6 +101,11 @@ DEFAUTS: dict[str, dict] = {
         #        40  +0,0483  +0,99       8/10       +4,13 %      +5,3 %   +2,9 %
         #        60  +0,0599  +0,88       9/10       +3,61 %      +4,2 %   +3,1 %
         #
+        # (Mesuré avec neuf traits. Les deux traits de fond, entrés depuis,
+        # rendent +16,6, +7,8 et +5,8 % l'an à 5, 20 et 60 séances sur
+        # l'archive du 21 décembre 2026 : l'ordre est le même, mais l'IC ne
+        # distingue plus cinq de vingt séances, +0,086 et +0,087.)
+        #
         # Cinq séances gagne sur TOUTES les colonnes comparables entre
         # horizons — l'IC par période, l'IR, le nombre de périodes positives,
         # et l'équilibre entre les deux moitiés. Le `t` n'en fait pas partie :
@@ -258,6 +263,13 @@ DEFAUTS: dict[str, dict] = {
         #
         # (« aucun » : trois calendriers trimestriels sur six ne battent pas
         # l'univers, même sans frais.)
+        #
+        # REFAIT AVEC LES DEUX TRAITS DE FOND, archive arrêtée au 21 décembre
+        # 2026 ; les chiffres cités plus bas restent ceux du tableau ci-dessus :
+        #
+        #       5            5     +10,1 %   +1,0 %  -35,0 %   0,21 à 0,37 %
+        #      20            7      +4,2 %   +0,9 %  -14,2 %   0,16 à 0,48 %
+        #      60            6      +2,4 %   +1,0 %   -5,5 %   aucun à 0,89 %
         #
         # Chaque ligne se refait depuis le dépôt, `--pas` et `--calendriers`
         # pris dans les deux premières colonnes :

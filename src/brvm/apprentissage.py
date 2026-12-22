@@ -334,7 +334,92 @@ Trois constats, plus utiles que le tableau :
    déjà construits sur ces mêmes séries, le prochain gain, s'il existe,
    viendra d'une source que l'archive n'a pas encore. La première essayée
    ensuite, les prix mensuels des matières premières, n'a rien rendu non
-   plus — voir `exogene`.
+   plus — voir `exogene`. (Écrit à cinq séances. Aux échéances de l'app, la
+   section suivante trouve un peu de marge, et un peu seulement.)
+
+AUX ÉCHÉANCES DE L'APP : VINGT-TROIS REFUS, ET DEUX TRAITS DE FOND
+------------------------------------------------------------------
+Les essais ci-dessus sont jugés à cinq séances ; l'app prévoit à vingt et à
+soixante. Second banc d'essai, donc, sur l'archive arrêtée au 21 décembre
+2026, avec la même validation glissante et des écarts appariés au modèle à
+neuf traits. LA RÈGLE A ÉTÉ ÉCRITE AVANT DE MESURER : gain d'IC positif aux
+deux échéances et sur les deux moitiés, |t| prudent supérieur à 2 à l'une
+des deux, Benjamini-Hochberg à 10 % sur toute la grille (50 cases), haut de
+liste non dégradé, survie à une entrée retardée d'une séance.
+
+                                        vingt séances     soixante séances
+                                      écart d'IC   (t)    écart d'IC   (t)
+    L'ENTRAÎNEMENT
+    étiquette à 5 séances               -0,004  (-0,5)      -0,005  (-0,2)
+    étiquette à 10 séances              -0,007  (-1,1)      -0,011  (-0,5)
+    étiquette à 20 séances                 livré            -0,007  (-0,4)
+    étiquette à 40 séances              -0,015  (-1,7)           —
+    plusieurs durées moyennées          -0,003  (-0,6)      -0,003  (-0,2)
+    récence, demi-vie de trois ans      -0,004  (-1,1)      -0,004  (-0,4)
+    sans les détachements connus        +0,001  (+0,3)      -0,002  (-0,1)
+    L'ÉTIQUETTE
+    continue, par régression ridge      -0,000  (-0,0)      -0,002  (-0,2)
+    extrêmes seuls                      +0,001  (+0,3)      -0,004  (-0,5)
+    médiane du marché, non du secteur   -0,005  (-0,7)      -0,007  (-0,5)
+    dividende compris, jugée sans       +0,003  (+0,6)      +0,001  (+0,1)
+    LES TRAITS
+    écarts réduits au lieu des rangs    -0,003  (-0,3)      -0,003  (-0,2)
+    corrigés des dividendes connus      +0,001  (+0,1)      -0,004  (-0,5)
+    retournement long, trois ans        -0,009  (-1,7)      -0,013  (-1,5)
+    plus forte hausse du mois           -0,000  (-0,2)      +0,002  (+0,4)
+    illiquidité d'Amihud                -0,001  (-0,3)      -0,001  (-0,1)
+    bêta                                +0,000  (+0,0)      -0,001  (-0,1)
+    part de séances immobiles           -0,005  (-1,4)      -0,006  (-0,5)
+    retournement d'une semaine          +0,011  (+1,2)      +0,005  (+0,6)
+    retournement d'un trimestre         +0,009  (+1,3)      +0,005  (+0,7)
+    choc de volume sur un trimestre     +0,003  (+0,9)      +0,007  (+0,7)
+    écart à la moyenne de 60 séances    +0,014  (+1,5)      +0,011  (+0,9)
+    LE SCORE
+    moyenné sur 5 séances               -0,021  (-2,4)      -0,007  (-0,7)
+    moyenné sur 20 séances              -0,044  (-3,3)      -0,024  (-1,3)
+    FORMÉS APRÈS AVOIR VU CE QUI PRÉCÈDE
+    les deux traits de fond ensemble    +0,016  (+1,6)      +0,017  (+1,1)
+      les mêmes, sans les détachements  +0,017  (+1,7)      +0,014  (+0,9)
+
+AUCUNE CASE NE PASSE LA RÈGLE. La seule que Benjamini-Hochberg retienne est
+une perte, le score moyenné sur vingt séances.
+
+DEUX TRAITS DE FOND, ADOPTÉS PAR EXCEPTION. L'écart à la moyenne de soixante
+séances et le choc de volume sur un trimestre sont pourtant dans le modèle :
+le mainteneur l'a décidé le 22 décembre 2026, en connaissant leur échec. Ce
+qu'il faut savoir pour en juger, ou pour revenir dessus :
+
+    ce qui plaide pour                     vingt séances   soixante séances
+      première / seconde moitié           +0,015 / +0,017   +0,010 / +0,024
+      entrée à t+1, modèle réentraîné        +0,014            +0,016
+      six autres jeux de fenêtres        +0,009 à +0,026   +0,007 à +0,016
+      huit paires factices               -0,004 à +0,003   -0,010 à +0,007
+      IC95 par blocs de deux horizons    +0,007 à +0,025   +0,008 à +0,027
+    ce qui plaide contre
+      |t| prudent (il en fallait 2)           1,6               1,1
+      tiers des cours les plus élevés        +0,002            +0,005
+      loin de tout détachement connu         +0,009            +0,012
+      haut de liste, en points par an     +0,8 (t +0,3)     +1,9 (t +0,7)
+
+(Les paires factices donnent à chaque société les deux traits d'une autre,
+tirée au hasard.) L'intervalle par blocs exclut zéro là où le t prudent
+hésite, et il a été calculé APRÈS avoir vu ce t échouer : c'est un argument,
+pas une preuve de remplacement. `mesure_ic` dit pourquoi le projet garde le
+plus sévère des deux.
+
+POURQUOI SOIXANTE SÉANCES PASSE OÙ VINGT ÉCHOUAIT. La moyenne mobile à vingt
+séances, plus haut, perdait les trois quarts de son gain dès l'entrée à t+1 :
+un rebond de fixing. Celle de soixante en garde l'essentiel aux échéances de
+l'app. À cinq séances, la ligne de commande, elle n'en garde que la moitié
+(+0,012 à t+0, +0,006 à t+1), et l'avantage des dix premières n'y gagne rien
+à t+1 (+10,7 % l'an avant, +10,5 % après).
+
+CE QU'ILS PRENNENT AUX AUTRES. Le coefficient du retournement à un mois, le
+plus gros du modèle à cinq et à vingt séances, passe de -0,13 à zéro à vingt
+et de -0,11 à zéro à soixante (moyenne des dix ajustements) ; à cinq, il en
+reste un tiers. L'écart à la moyenne prend sa place : il dit la même chose, en
+mieux. Le retournement est gardé quand même — retirer un trait après avoir vu
+son coefficient serait la sélection que le point 3 de cet en-tête condamne.
 """
 
 from __future__ import annotations

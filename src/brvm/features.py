@@ -217,7 +217,7 @@ def choc_volume(cours: pd.DataFrame, court: int, long: int) -> pd.Series:
     s'échange soudain plus que d'habitude ».
 
     L'UN DES EFFETS QUI TIENNENT, ET SON IC MONTE AVEC L'HORIZON. Sur les
-    360 cases du balayage de `recherche.py`, 33 franchissent la correction de
+    420 cases du balayage de `recherche.py`, 44 franchissent la correction de
     Benjamini-Hochberg, dont celui-ci à cinq, dix et vingt séances. Son IC par
     période, en revanche, est MEILLEUR à horizon long :
 
@@ -258,9 +258,9 @@ def choc_eclair(cours: pd.DataFrame, eclair: int, long: int) -> pd.Series:
     dans l'en-tête de `recherche._choc_volume` et elle vaut aussi pour les
     prédicteurs qu'on ajoute soi-même. Son entrée a porté la grille de 162 à
     216 cases, puis l'ajout des horizons courts à 360, durcissant le seuil à
-    chaque fois. Il est passé les deux fois, et il est aujourd'hui la case la
-    plus forte des 360 : IC +0,049 et t +7,2 à cinq séances sur tout le
-    marché.
+    chaque fois. Il est passé les deux fois, et il est aujourd'hui, la grille
+    portée à 420 par les deux traits de fond, la case la plus forte de
+    toutes : IC +0,049 et t +7,2 à cinq séances sur tout le marché.
 
     À l'horizon livré, c'est aussi le premier trait du modèle : IC +0,053 et
     t +6,5, devant le choc de volume (+0,039) et l'ampleur du choc (+0,032),
@@ -313,6 +313,33 @@ def intensite_echange(cours: pd.DataFrame, fenetre: int) -> pd.Series:
     return tranche.mean().where(assez)
 
 
+def ecart_moyenne(prix: pd.DataFrame, fenetre: int) -> pd.Series:
+    """Cours du jour rapporté à sa moyenne des `fenetre` dernières séances.
+
+    Un retour vers la moyenne, comme `retournement`, mais contre le niveau
+    d'un trimestre entier et non contre un seul cours vieux d'un mois : une
+    valeur bien au-dessus de sa moyenne tend à y revenir. L'IC attendu est
+    donc négatif.
+
+    Attend des cours DÉJÀ REPORTÉS, comme `tendance`, et refuse comme elle
+    une moyenne calculée sur trop peu d'observations.
+    """
+    if prix.empty:
+        return pd.Series(np.nan, index=prix.columns)
+    moyenne = _moyenne_exigeante(prix.iloc[-fenetre:], fenetre)
+    return (prix.iloc[-1] / moyenne - 1).where(moyenne > 0)
+
+
+def choc_lent(cours: pd.DataFrame, lent: int, long: int) -> pd.Series:
+    """Le choc de volume sur un trimestre au lieu d'un mois.
+
+    Même rapport que `choc_volume`, même borne au dénominateur, fenêtre
+    récente plus longue : l'attention qui dure, là où `choc_eclair` mesure
+    celle qui commence.
+    """
+    return choc_volume(cours, lent, long)
+
+
 DEFAUTS_FENETRES = {
     "fenetre_momentum": 250, "saut_momentum": 20,
     "fenetre_volatilite": 60, "fenetre_liquidite": 60,
@@ -320,6 +347,7 @@ DEFAUTS_FENETRES = {
     "fenetre_retournement": 20,
     "fenetre_choc_court": 20, "fenetre_choc_long": 250,
     "fenetre_choc_eclair": 5, "fenetre_attention": 20,
+    "fenetre_ecart_moyenne": 60, "fenetre_choc_lent": 60,
     "report_max_seances": 20,
 }
 
@@ -384,8 +412,27 @@ TRAITS_PREDICTION = ["choc_volume", "retournement"]
 # c'est en présence du choc de volume qu'ils portent.
 TRAITS_ATTENTION = ["choc_eclair", "ampleur_choc", "intensite_echange"]
 
+# TRAITS DE FOND : les deux mêmes effets, le retour à la moyenne et
+# l'attention, regardés sur un trimestre. Les cinq traits de prédiction
+# ci-dessus prennent tous le dernier mois, ou la dernière semaine, comme
+# période récente, alors que l'app prévoit à vingt et à soixante séances.
+#
+#   ecart_moyenne     le cours rapporté à sa moyenne de soixante séances.
+#   choc_lent         le choc de volume sur soixante séances et non vingt.
+#
+# ILS SONT ENTRÉS PAR EXCEPTION À LA RÈGLE, ET IL FAUT LE SAVOIR AVANT DE
+# S'EN SERVIR D'EXEMPLE. La règle d'adoption, écrite avant de mesurer,
+# demandait un |t| prudent supérieur à 2 à vingt ou à soixante séances ; ils
+# rendent 1,6 et 1,1. Et la paire a été formée APRÈS avoir vu les essais
+# trait par trait. Le mainteneur a tranché en connaissance de cause, sur ce
+# que montraient les autres contrôles — le détail, pour et contre, est dans
+# l'en-tête de `apprentissage.py`, « DEUX TRAITS DE FOND, ADOPTÉS PAR
+# EXCEPTION ». Pris seuls, en revanche, les deux passent la correction du
+# test multiple de `recherche.py`, sur tout le marché.
+TRAITS_FOND = ["ecart_moyenne", "choc_lent"]
+
 # Ce que `calculer` et `traits_glissants` rendent, dans l'ordre.
-TOUS_TRAITS = TRAITS + TRAITS_PREDICTION + TRAITS_ATTENTION
+TOUS_TRAITS = TRAITS + TRAITS_PREDICTION + TRAITS_ATTENTION + TRAITS_FOND
 
 
 def _fenetres(reglages: dict | None) -> dict[str, int]:
@@ -594,11 +641,21 @@ def traits_glissants(
     intensite = echange.astype(float).rolling(
         attention, min_periods=_minimum(attention, 0.5)).mean()
 
+    # Les deux traits de fond, voir `TRAITS_FOND`. `ecart` partage la règle
+    # de `tendance` sur le minimum d'observations, `choc_lent` le
+    # dénominateur de `choc_volume`.
+    f_ecart = f["fenetre_ecart_moyenne"]
+    moyenne = prix.rolling(f_ecart, min_periods=_minimum(f_ecart)).mean()
+    ecart = (prix / moyenne - 1).where(moyenne > 0)
+    lent = volumes.rolling(f["fenetre_choc_lent"], min_periods=1).median()
+    choc_lent_ = lent / (long_ + 1.0)
+
     return {"cloture": prix, "cotee": echange, "momentum": mom,
             "tendance": tend, "volatilite": vol, "liquidite": liq,
             "choc_volume": choc, "retournement": ret,
             "choc_eclair": choc_eclair, "ampleur_choc": ampleur,
-            "intensite_echange": intensite}
+            "intensite_echange": intensite,
+            "ecart_moyenne": ecart, "choc_lent": choc_lent_}
 
 
 def calculer(cours: pd.DataFrame, reglages: dict | None = None) -> pd.DataFrame:

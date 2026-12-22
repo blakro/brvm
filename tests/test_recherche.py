@@ -361,8 +361,13 @@ def test_tout_trait_de_prediction_passe_par_le_balayage():
         "choc_eclair": "choc éclair",
         "ampleur_choc": "ampleur du choc",
         "intensite_echange": "intensité d'échange",
+        "ecart_moyenne": "écart à 60 séances",
+        "choc_lent": "choc lent",
     }
-    a_balayer = list(features.TRAITS_PREDICTION) + list(features.TRAITS_ATTENTION)
+    # Tout ce que le modèle ajoute aux quatre traits de la notation, et non
+    # une liste de listes : une famille de traits ajoutée demain à
+    # `TOUS_TRAITS` échapperait sinon au test sans le casser.
+    a_balayer = [t for t in features.TOUS_TRAITS if t not in features.TRAITS]
     manquants = [t for t in a_balayer if t not in CORRESPONDANCE]
     assert not manquants, (
         "traits de prédiction absents de la table de correspondance — "
@@ -381,10 +386,37 @@ def test_la_grille_compte_ce_qu_elle_annonce():
     permissive qu'annoncée — et c'est le seul garde-fou du module contre la
     pêche aux résultats.
     """
-    assert len(recherche.PREDICTEURS) == 12
+    assert len(recherche.PREDICTEURS) == 14
     assert len(recherche.HORIZONS) == 5
-    # 12 × 6 segments × 5 horizons = 360. Le compte est le dénominateur de la
+    # 14 × 6 segments × 5 horizons = 420. Le compte est le dénominateur de la
     # correction : s'il ne suit pas la grille, le seuil devient plus permissif
     # qu'annoncé. Ce test a attrapé l'ajout de 5 et 10 séances, qui est
     # précisément ce qu'on lui demande.
-    assert len(recherche.PREDICTEURS) * len(recherche.HORIZONS) == 60
+    assert len(recherche.PREDICTEURS) * len(recherche.HORIZONS) == 70
+
+
+def test_le_balayage_et_le_modele_mesurent_les_memes_grandeurs():
+    """Le même NOM ne suffit pas : ce doit être le même trait.
+
+    Le test précédent vérifie qu'un trait du modèle a un prédicteur en face.
+    Il passerait encore si l'écart à la moyenne était jugé à 250 séances et
+    employé à 60 — le balayage se prononcerait alors sur autre chose que ce
+    que le modèle emploie. On compare donc les matrices elles-mêmes, sur des
+    cours à trous.
+    """
+    cours = _marche_aleatoire(n_valeurs=6, n_seances=320, graine=5)
+    # Un volume qui varie : à volume proportionnel au cours, les chocs de
+    # volume ne mesureraient que le cours.
+    cours["volume_fcfa"] *= np.random.default_rng(5).lognormal(
+        0, 1, len(cours))
+    creuses = cours["date"].isin(sorted(cours["date"].unique())[::7])
+    cours = cours[~(creuses & cours["ticker"].isin(["V01", "V04"]))]
+    glissants = features.traits_glissants(cours)
+    matrices = recherche._prix(cours)
+    for trait, predicteur in (("ecart_moyenne", "écart à 60 séances"),
+                              ("choc_lent", "choc lent"),
+                              ("choc_volume", "choc de volume"),
+                              ("choc_eclair", "choc éclair")):
+        pd.testing.assert_frame_equal(
+            glissants[trait], recherche.PREDICTEURS[predicteur](matrices),
+            check_names=False, obj=trait)

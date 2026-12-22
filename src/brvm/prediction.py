@@ -171,15 +171,17 @@ MOTIF_INDISPONIBLE = (
     "scikit-learn n'est pas installé dans cet environnement : la régression "
     "logistique est indisponible. Ce sont alors les poids de fiabilité "
     "appris par trait qui ordonnent le classement — ils se calculent sans "
-    "elle, et rendent environ la moitié de l'avantage mesuré de la "
-    "régression. Pour retrouver l'autre moitié : `pip install scikit-learn`."
+    "elle, mais rendent moins : un peu moins à la semaine, le tiers de "
+    "l'avantage de la régression au mois, presque rien au trimestre. Pour la "
+    "retrouver : `pip install scikit-learn`."
 )
 
-# Traits utilisés par la prédiction : les quatre de la notation, plus les
-# deux retenus après mesure sur onze ans d'archive. Volontairement peu
-# nombreux : multiplier les entrées sur 47 valeurs est le moyen le plus
-# rapide de mémoriser le passé au lieu de l'apprendre. Le détail de ce qui
-# a été retenu et rejeté est dans `features.TRAITS_PREDICTION`.
+# Traits utilisés par la prédiction : les quatre de la notation, plus sept
+# retenus après mesure sur onze ans d'archive. Volontairement peu nombreux :
+# multiplier les entrées sur 47 valeurs est le moyen le plus rapide de
+# mémoriser le passé au lieu de l'apprendre. Le détail de ce qui a été
+# retenu et rejeté est dans `features`, à côté de chaque liste ; les deux
+# derniers entrés, `TRAITS_FOND`, l'ont été par exception à la règle.
 TRAITS = list(features.TOUS_TRAITS)
 
 # Les trois sources mesurées, dans l'ordre où elles sont rendues. Toutes

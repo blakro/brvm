@@ -561,9 +561,11 @@ def _scores_du_signal(cours, nom: str, referentiel=None, reglages=None):
     if nom not in matrices:
         connus = ", ".join(["composite", "modele", *features.TOUS_TRAITS])
         raise SystemExit(f"signal inconnu : {nom}. Au choix : {connus}.")
-    # La volatilité et le retournement se lisent à l'envers : le classement
-    # trie du plus grand au plus petit, et ces deux-là pénalisent.
-    signe = -1.0 if nom in ("volatilite", "retournement") else 1.0
+    # La volatilité, le retournement et l'écart à la moyenne se lisent à
+    # l'envers : le classement trie du plus grand au plus petit, et ces
+    # trois-là pénalisent.
+    signe = (-1.0 if nom in ("volatilite", "retournement", "ecart_moyenne")
+             else 1.0)
     return matrices[nom] * signe
 
 
