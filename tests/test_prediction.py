@@ -447,10 +447,9 @@ def test_la_regularisation_se_dit_dans_la_langue_de_chaque_scikit_learn(
         monkeypatch):
     """La panne programmée : `C` renommé en 1.10, retiré en 1.14.
 
-    La CI tourne en Python 3.11, où la 1.10 ne s'installe pas ; l'hébergeur
-    prend la dernière version. Aucun des deux n'essaie donc ce que l'autre
-    exécute, et la 1.14 n'existe pas encore : les trois signatures sont
-    simulées ici. Une version qui ne connaît pas le paramètre qu'on lui
+    Un environnement n'a qu'un scikit-learn, donc n'essaie qu'une des
+    signatures, et la 1.14 n'existe pas encore : les trois sont simulées
+    ici. Une version qui ne connaît pas le paramètre qu'on lui
     passe lève un TypeError, exactement comme la vraie le fera.
     """
     class Avant:            # jusqu'à la 1.9

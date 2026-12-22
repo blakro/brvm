@@ -13,12 +13,24 @@ permissions:
 jobs:
   tests:
     runs-on: ubuntu-latest
+    # DEUX VERSIONS, PARCE QU'ELLES N'INSTALLENT PAS LA MÊME CHOSE. La 3.11
+    # est le minimum déclaré, celui des actions de collecte. Mais les
+    # bibliothèques l'abandonnent une à une — scikit-learn 1.10 la refuse
+    # déjà — et `pip` y reste alors sur d'anciennes versions sans le dire.
+    # La 3.13 reçoit les récentes, comme peut les recevoir l'hébergeur de
+    # l'app : un paramètre retiré échoue ici, et pas seulement en ligne.
+    strategy:
+      # L'échec d'une version ne doit pas masquer le verdict de l'autre :
+      # c'est leur différence qui dit d'où vient la panne.
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.13"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python }}
           cache: pip
 
       - name: Installer le paquet
