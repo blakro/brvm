@@ -339,6 +339,8 @@ Trois constats, plus utiles que le tableau :
 
 from __future__ import annotations
 
+import inspect
+
 import numpy as np
 import pandas as pd
 
@@ -620,6 +622,24 @@ class ApprentissageIndisponible(RuntimeError):
     """Levée quand on demande un modèle sans que scikit-learn soit là."""
 
 
+def _logistique(c: float, max_iter: int) -> LogisticRegression:
+    """Régression logistique de régularisation `c`, quel que soit scikit-learn.
+
+    La 1.10 a renommé `C` en `alpha`, son inverse, et la 1.14 retirera `C`.
+    Ne garder que `alpha` exigerait la 1.10, qui demande Python 3.12, alors
+    que le projet et ses actions GitHub tournent en 3.11 ; ne garder que `C`
+    casserait la prédiction en ligne à la sortie de la 1.14, l'hébergeur
+    installant toujours la dernière version. On passe donc celui des deux
+    que la version installée connaît, `alpha` d'abord.
+
+    À simplifier en `alpha=1 / c` le jour où `requires-python` passe à 3.12
+    et le minimum de scikit-learn à 1.10.
+    """
+    if "alpha" in inspect.signature(LogisticRegression).parameters:
+        return LogisticRegression(alpha=1 / c, max_iter=max_iter)
+    return LogisticRegression(C=c, max_iter=max_iter)
+
+
 class Ensemble:
     """Sac de régressions logistiques, rééchantillonnées PAR BLOCS DE DATES.
 
@@ -657,7 +677,7 @@ class Ensemble:
         # convergence dans une app Streamlit n'est lu par personne.
         return make_pipeline(
             StandardScaler(),
-            LogisticRegression(C=self.regularisation, max_iter=2000),
+            _logistique(self.regularisation, max_iter=2000),
         )
 
     def entrainer(self, echantillon: pd.DataFrame) -> "Ensemble":
@@ -773,7 +793,7 @@ class Calibrage:
         table = pd.DataFrame({"s": scores, "y": cibles}).dropna()
         if len(table) < 200 or table["y"].nunique() < 2:
             return self
-        self.modele = LogisticRegression(C=1e6, max_iter=1000).fit(
+        self.modele = _logistique(1e6, max_iter=1000).fit(
             table[["s"]], table["y"])
         self.observations = len(table)
         return self
