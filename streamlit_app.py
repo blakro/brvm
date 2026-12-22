@@ -135,8 +135,8 @@ LIMITE_SEANCE = 0.075
 # question est « à quel horizon prévoit-il le mieux ? ». L'app s'adresse à
 # quelqu'un qui va acheter, et une météo de la semaine l'invite à passer un
 # ordre par semaine : c'est la cadence que les frais punissent le plus. Aux
-# deux échéances affichées, le modèle tient encore — 52 bonnes réponses sur
-# 100, neuf années sur dix au-dessus de la pièce —, mais l'avance de ses
+# deux échéances affichées, le modèle tient encore — 53 bonnes réponses sur
+# 100, neuf et huit années sur dix au-dessus de la pièce —, mais l'avance de ses
 # favorites n'est plus démontrée au trimestre, ce que l'onglet Prédictions
 # et la fiche d'une action disent quand c'est le cas.
 #
@@ -147,25 +147,25 @@ LIMITE_SEANCE = 0.075
 # décalés, sans frais puis à 1,50 % par sens :
 #
 #     échéance          calendriers   sans frais   1,50 % par sens
-#      5 (semaine)           5           +8,8 %        -37,8 %
-#     20 (mois)              7           +4,4 %        -14,9 %
-#     60 (trimestre)         6           +2,9 %         -4,3 %
+#      5 (semaine)           5          +10,1 %        -35,0 %
+#     20 (mois)              7           +5,2 %        -12,5 %
+#     60 (trimestre)         6           +3,9 %         -3,4 %
 #
-# Archive arrêtée au 16 novembre 2026, sans les 102 séances recopiées que
-# celle du 8 octobre portait encore (+5,2 / -14,5 % au mois, +1,3 / -5,7 %
-# au trimestre). Les commandes qui refont chaque ligne sont dans
-# docs/technique.md.
+# Archive arrêtée au 21 décembre 2026, modèle à onze traits. À REFAIRE CHAQUE
+# FOIS QUE LE MODÈLE CHANGE : avant les deux traits de fond, la même archive
+# rendait +4,7 / -14,4 % au mois et +2,4 / -4,6 % au trimestre. Les commandes
+# qui refont chaque ligne sont dans docs/technique.md.
 HORIZONS = {
     20: {"bouton": "🗓️ Le mois qui vient", "mots": "le mois qui vient",
          "unite": "mois", "unites": "mois", "un": "un mois",
-         "sans_frais": 0.0438, "avec_frais": -0.1491},
+         "sans_frais": 0.0515, "avec_frais": -0.1250},
     60: {"bouton": "🔭 Le trimestre qui vient",
          "mots": "le trimestre qui vient",
          "unite": "trimestre", "unites": "trimestres", "un": "un trimestre",
-         "sans_frais": 0.0288, "avec_frais": -0.0428},
+         "sans_frais": 0.0392, "avec_frais": -0.0339},
 }
 HORIZON_DEFAUT = 20
-ARCHIVE_DU_REJEU = "16 novembre 2026"
+ARCHIVE_DU_REJEU = "21 décembre 2026"
 
 
 def _secteur(nom) -> tuple[str, str]:

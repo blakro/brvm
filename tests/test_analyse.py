@@ -234,6 +234,8 @@ def test_les_traits_glissants_redonnent_les_traits_ponctuels():
                             "moyenne_courte": 5, "moyenne_longue": 20,
                             "fenetre_retournement": 10,
                             "fenetre_choc_court": 10, "fenetre_choc_long": 40,
+                            "fenetre_ecart_moyenne": 15,
+                            "fenetre_choc_lent": 15,
                             "report_max_seances": 20}}
 
     f = features._fenetres(reglages)
@@ -268,6 +270,10 @@ def test_les_traits_glissants_redonnent_les_traits_ponctuels():
                 tranche, f["fenetre_attention"], f["fenetre_choc_long"]),
             "intensite_echange": features.intensite_echange(
                 tranche, f["fenetre_attention"]),
+            "ecart_moyenne": features.ecart_moyenne(
+                prix, f["fenetre_ecart_moyenne"]),
+            "choc_lent": features.choc_lent(
+                tranche, f["fenetre_choc_lent"], f["fenetre_choc_long"]),
         }
         # Restreint aux valeurs ayant DÉJÀ coté au moins une fois : à la
         # première séance, une valeur absente n'a pas encore de colonne

@@ -140,6 +140,43 @@ def test_liquidite_compte_une_seance_sans_echange_comme_zero():
 
 
 # --------------------------------------------------------------------
+# les deux traits de fond
+# --------------------------------------------------------------------
+
+def test_l_ecart_a_la_moyenne_se_mesure_contre_le_niveau_du_trimestre():
+    """Une valeur stable qui bondit le dernier jour s'écarte de sa moyenne ;
+    une valeur plate, non."""
+    prix = features.serie(cours({"PLAT": [100.0] * 60,
+                                 "BOND": [100.0] * 59 + [160.0]}))
+    ecart = features.ecart_moyenne(prix, fenetre=60)
+    assert ecart["PLAT"] == pytest.approx(0.0)
+    assert ecart["BOND"] == pytest.approx(160 / 101 - 1)
+
+
+def test_l_ecart_a_la_moyenne_refuse_un_historique_trop_court():
+    """Trente-cinq cours ne font pas une moyenne de soixante séances ; la
+    règle est celle de `tendance`, 60 % d'observations au moins."""
+    assert features.ecart_moyenne(
+        features.serie(cours({"AAAA": [100.0] * 35})), 60).isna().all()
+    assert features.ecart_moyenne(
+        features.serie(cours({"AAAA": [100.0] * 36})), 60).notna().all()
+
+
+def test_le_choc_lent_separe_l_attention_qui_dure_d_un_bon_mois():
+    """CE QUE `choc_volume` NE PEUT PAS VOIR. Deux valeurs échangent le
+    double depuis un mois ; l'une le fait depuis un trimestre. Le choc d'un
+    mois les confond, celui d'un trimestre les sépare."""
+    n = 250
+    volumes = {"DURE": [1e6] * (n - 60) + [2e6] * 60,
+               "BREF": [1e6] * (n - 20) + [2e6] * 20}
+    table = cours({t: [100.0] * n for t in volumes}, volumes=volumes)
+    mois = features.choc_volume(table, 20, 250)
+    trimestre = features.choc_lent(table, 60, 250)
+    assert mois["DURE"] == pytest.approx(mois["BREF"])
+    assert trimestre["DURE"] > 1.9 * trimestre["BREF"]
+
+
+# --------------------------------------------------------------------
 # calculer et traits_glissants — la coupe temporelle
 # --------------------------------------------------------------------
 
@@ -165,7 +202,8 @@ def test_traits_glissants_ne_regarde_jamais_l_avenir():
     tout = features.traits_glissants(entier)
     partiel = features.traits_glissants(coupe)
     date = sorted(coupe["date"].unique())[-1]
-    for nom in ("momentum", "tendance", "volatilite"):
+    for nom in ("momentum", "tendance", "volatilite", "ecart_moyenne",
+                "choc_lent"):
         a, b = tout[nom].loc[date], partiel[nom].loc[date]
         pd.testing.assert_series_equal(a, b, check_names=False,
                                        obj=f"{nom} à {date}")

@@ -46,42 +46,47 @@ Sur les quatre exercices connus, le dividende rapporte 7 à 10 % par an,
 Conséquence : une analyse qui ne regarde que les cours ignore la partie
 la plus régulière du rendement, et ne garde que la plus bruyante.
 
-### 2. Trente-trois effets sur 360 résistent, et ils vivent à court terme
+### 2. Quarante-quatre effets sur 420 résistent, et ils vivent à court terme
 
-On a testé **360 combinaisons** — douze méthodes × six segments de marché
-× cinq horizons de temps. Trente-trois survivent une fois corrigé le fait
-qu'en testant 360 choses, on en trouve forcément quelques-unes « qui
-marchent » par pur hasard. Elles se concentrent au bout court :
+On a testé **420 combinaisons** — quatorze méthodes × six segments de marché
+× cinq horizons de temps. Quarante-quatre survivent une fois corrigé le fait
+qu'en testant 420 choses, on en trouve forcément quelques-unes « qui
+marchent » par pur hasard. Elles se concentrent au bout court (archive
+arrêtée au 21 décembre 2026) :
 
 | Horizon | Cases retenues |
 |---|---|
-| 5 séances | **18** |
-| 10 séances | 12 |
-| 20 séances | 3 |
-| 60 et 120 séances | 0 |
+| 5 séances | **22** |
+| 10 séances | 17 |
+| 20 séances | 4 |
+| 60 séances | 1 |
+| 120 séances | 0 |
 
 Les cinq plus fortes :
 
 | Survivante | Segment | Horizon | IC | t |
 |---|---|---|---|---|
 | **choc éclair** | tout le marché | 5 | +0,049 | **+7,2** |
-| retournement 1 mois | tout le marché | 5 | +0,051 | +6,5 |
+| écart à 60 séances | tout le marché | 5 | −0,050 | −6,0 |
+| retournement 1 mois | tout le marché | 5 | +0,048 | +6,0 |
 | choc éclair | tout le marché | 10 | +0,059 | +5,9 |
-| choc de volume | tout le marché | 5 | +0,034 | +5,1 |
-| retournement 1 mois | Energie | 5 | +0,117 | +4,9 |
+| écart à 60 séances | Energie | 5 | −0,133 | −5,4 |
 
 **Attention à la lecture du `t`, et c'est l'essentiel de cette section.**
 L'erreur-type se calcule sur `dates / horizon` périodes disjointes : à cinq
 séances il y a quatre fois plus de blocs qu'à vingt, donc quatre fois plus
-de puissance **à effet égal**. Le passage de 2 survivantes à 33 vient
-largement de là, pas d'un marché soudain plus prévisible. L'IC par période
+de puissance **à effet égal**. Le passage de 2 survivantes à une trentaine,
+le jour où la grille a reçu cinq et dix séances, vient largement de là, pas
+d'un marché soudain plus prévisible. L'IC par période
 le montre — pour la famille volume, il est plus FAIBLE à court terme :
 
 | | 5 | 10 | 20 | 60 |
 |---|---|---|---|---|
-| choc de volume | 0,034 | 0,046 | 0,053 | **0,064** |
-| choc éclair | 0,049 | 0,059 | **0,061** | 0,055 |
-| retournement 1 mois | **0,051** | 0,048 | 0,041 | 0,025 |
+| choc de volume | 0,035 | 0,046 | 0,054 | **0,067** |
+| choc éclair | 0,049 | 0,059 | **0,064** | 0,058 |
+| choc lent | 0,022 | 0,034 | 0,046 | **0,063** |
+| retournement 1 mois | **0,048** | 0,044 | 0,033 | 0,022 |
+| écart à 60 séances | **−0,050** | −0,047 | −0,035 | −0,023 |
 
 Par pari, l'horizon long prédit mieux le choc de volume ; par an, l'horizon
 court accumule dix fois plus de paris. Le retournement fait l'inverse et
@@ -89,7 +94,7 @@ s'éteint après un mois.
 
 Deux remarques, parce qu'elles comptent plus que le classement :
 
-- **La grille a grossi deux fois exprès, et chaque fois contre moi.** Les
+- **La grille a grossi trois fois exprès, et chaque fois contre moi.** Les
   trois traits d'attention ajoutés pour la prédiction auraient pu rester
   dans `features` sans subir la correction que les autres subissent :
   c'eût été garder la meilleure case d'une loterie en refusant de compter
@@ -97,7 +102,10 @@ Deux remarques, parce qu'elles comptent plus que le classement :
   servi d'argument pour fixer l'horizon du modèle — un balayage dont la
   grille exclut la réponse ne peut pas la corroborer. De 162 à 216 puis à
   360 cases, le seuil s'est durci à chaque fois, et les effets sont passés
-  quand même.
+  quand même. Les deux traits de fond l'ont portée à 420 : pris seuls, sur
+  tout le marché, ils y passent la correction, l'écart à 60 séances à cinq
+  et dix séances, le choc lent à cinq, dix et vingt, et aucun effet déjà
+  retenu n'y a perdu sa place.
 - **Ce que le marché dit vraiment.** Une action qui s'échange soudain
   beaucoup plus que d'habitude tend à surperformer ; ce n'est pas « une
   action très échangée » — ce niveau-là, la liquidité, ne prédit presque
@@ -160,15 +168,19 @@ purgées :
 | Au départ | −0,056 | −1,1 | −0,43 | 4 / 10 | −0,240 |
 | Univers corrigé, traits ajoutés | +0,045 | +1,5 | +0,52 | 7 / 10 | −0,095 |
 | À secteur égal | +0,067 | +2,4 | +0,92 | 8 / 10 | −0,073 |
-| **Prix seul, horizon d'une semaine** | **+0,077** | **+9,4** | **+1,84** | **10 / 10** | **+0,019** |
+| Prix seul, horizon d'une semaine | +0,077 | +9,4 | +1,84 | 10 / 10 | +0,019 |
+| **Deux traits de fond, même horizon** | **+0,086** | **+10,7** | **+2,01** | **10 / 10** | **+0,028** |
 
-**Attention au `t` de la dernière ligne.** L'erreur-type se calcule sur le
+(La dernière ligne est mesurée sur l'archive du 21 décembre 2026, où celle
+qui la précède rend +0,074, un IR de 1,92 et une pire période à +0,021.)
+
+**Attention au `t` des deux dernières lignes.** L'erreur-type se calcule sur le
 nombre de périodes disjointes, soit `dates / horizon` : en passant de 60 à 5
 séances, ce nombre est multiplié par douze (42 → 505) et le `t` grossit d'un
 facteur racine de douze sans qu'aucune information soit apparue. **L'IR est
 la seule colonne comparable d'une ligne à l'autre** — il vaut 0,92 puis 1,84,
-et ce gain-là est réel. La dernière ligne a par ailleurs sa **pire période
-positive** : les dix périodes de test le sont.
+et ce gain-là est réel. Les deux dernières lignes ont par ailleurs leur
+**pire période positive** : les dix périodes de test le sont.
 
 Les lignes deux à quatre sont mesurées le même jour, sur la même archive —
 le gain ne vient pas de données en plus.
@@ -178,7 +190,7 @@ rapporte à ses écarts d'une période à l'autre, et c'est lui qui dit la
 **fiabilité** — deux méthodes au même IC ne se valent pas si l'une le
 réalise à chaque période et l'autre une fois sur deux.
 
-Six changements, par ordre d'importance :
+Sept changements ; les cinq premiers sont rangés par importance :
 
 1. **Les données.** Une valeur qui n'échange pas tous les jours n'avait
    jamais de tendance calculable, donc jamais de place dans
@@ -215,6 +227,10 @@ Six changements, par ordre d'importance :
    changements viennent de la même mesure — le rendement de **cours** seul,
    sur les valeurs achetables — et la section « Le modèle de prix » ci-dessous
    donne la preuve de chacun.
+7. **Deux traits de fond.** L'écart du cours à sa moyenne de soixante
+   séances, et le choc de volume sur un trimestre. Ils sont entrés **par
+   exception à la règle d'adoption** — voir « Deux traits de fond, adoptés
+   par exception ».
 
 Et **treize idées reçues, mesurées puis jetées** — elles sont documentées
 dans `src/brvm/apprentissage.py`, parce qu'un échec qu'on ne consigne pas
@@ -327,6 +343,16 @@ sera retenté :
   plus tard — mais t 1,8, et sans effet sur le classement. Le détail est
   dans `src/brvm/exogene.py`.
 
+- **Vingt-trois essais de plus, aux échéances de l'app.** Les derniers
+  essais ci-dessus étaient jugés à cinq séances ; l'app prévoit à vingt et à
+  soixante. Entraîner à une autre durée que celle qu'on juge, moyenner
+  plusieurs durées, changer d'étiquette, peser la récence, ajouter bêta,
+  illiquidité, plus forte hausse du mois, immobilité ou d'autres
+  retournements, lisser le score, retirer les détachements de
+  l'entraînement : rien ne passe. Le lissage sur vingt séances est la seule
+  case nette du lot, et c'est une perte. Le tableau est dans
+  `src/brvm/apprentissage.py`.
+
 Un cinquième arbitrage mérite d'être écrit parce qu'il ne s'est pas joué
 sur un chiffre : **ranger dans le secteur** plutôt que retrancher la
 moyenne du secteur mesure la même chose (+0,052 contre +0,052). Le
@@ -337,7 +363,64 @@ pour la seule raison qu'elle est seule. Retranchée de sa moyenne, elle
 reçoit zéro, c'est-à-dire « rien à dire ». Le cas pèse 0,2 % des lignes et
 ne déplace aucune mesure ; c'est la manière de se tromper qui a décidé.
 
+#### Deux traits de fond, adoptés par exception
+
+**Ils échouent à la règle d'adoption, et ils sont dans le modèle.** Les deux
+moitiés de la phrase comptent. La règle, écrite avant de mesurer, demandait
+un gain d'IC positif aux deux échéances et sur les deux moitiés de
+l'archive, un `t` prudent supérieur à 2 à l'une des deux, la correction du
+test multiple, un haut de liste non dégradé, et la survie à une entrée
+retardée d'une séance. Tout est rempli **sauf le `t` et la correction** : il
+vaut 1,6 au mois et 1,1 au trimestre. Le mainteneur a tranché en
+connaissance de cause, le 22 décembre 2026.
+
+Sur l'archive arrêtée au 21 décembre 2026, validation glissante :
+
+| | Mois, avant | Mois, après | Trimestre, avant | Trimestre, après |
+|---|---|---|---|---|
+| Bonnes réponses | 52,1 % | **52,6 %** | 52,0 % | **52,9 %** |
+| IC | +0,071 | **+0,087** | +0,064 | **+0,082** |
+| IR | 1,65 | **1,80** | 0,96 | **1,33** |
+| Avance des 10 favorites, par échéance | +0,56 % | +0,62 % | +0,93 % | +1,39 % |
+
+**Pour :**
+
+- le gain d'IC est positif sur chaque moitié de l'archive, aux deux
+  échéances, et il le reste sur l'ensemble avec chacun des six autres jeux
+  de fenêtres essayés (de 30 à 120 séances) ;
+- l'entrée retardée d'une séance garde 87 % du gain d'IC au mois et 96 % au
+  trimestre, là où la moyenne mobile à vingt séances en perdait les trois
+  quarts ;
+- seize paires factices — les mêmes traits, attribués à d'autres sociétés —
+  rendent entre −0,010 et +0,007 d'IC, contre +0,016 et +0,017 ;
+- sur l'archive arrêtée à six dates, de fin 2023 à avril 2026, l'IC et les
+  bonnes réponses montent les douze fois (les coupes se recouvrent : ce ne
+  sont pas douze preuves) ;
+- un rééchantillonnage par blocs, moins sévère que le `t` du projet, exclut
+  zéro aux deux échéances. **Il a été choisi après avoir vu le `t` échouer**
+  et ne peut donc pas remplacer la règle.
+
+**Contre :**
+
+- la paire a été formée après avoir vu les essais trait par trait ;
+- le gain est presque nul sur le tiers des actions au cours le plus élevé,
+  et il baisse de 30 à 40 % loin des détachements de dividende ;
+- au mois et à la semaine, l'avance des favorites ne gagne rien de
+  mesurable ; à la semaine, avec une entrée retardée d'un jour, elle ne
+  gagne rien du tout.
+
+**Et les frais gagnent toujours.** Rejoué avec 1,50 % par sens, le modèle
+passe de −14,4 à −12,5 % l'an au mois, et de −4,6 à −3,4 % au trimestre.
+C'est un classement un peu plus juste, pas une stratégie.
+
 #### Le modèle de prix : ce qui a été retenu, et sur quelle preuve
+
+> Les choix de cette section ont été faits avec les neuf traits d'alors,
+> avant les deux traits de fond, et ses tableaux gardent leurs chiffres
+> d'origine — sauf celui des frais, refait. Remesuré avec onze traits, le
+> choix de la source tient : la régression seule rend +16,6 / +7,8 / +5,8 %
+> d'avantage annualisé à 5, 20 et 60 séances, contre +15,0 / +2,5 / +0,6 %
+> pour les poids de fiabilité.
 
 Le dividende est écarté d'un bout à l'autre de cette section — ni dans la
 cible, ni dans le rejeu. On ne juge que ce que le modèle prétend prévoir :
@@ -412,8 +495,8 @@ désignait le choc de volume « à vingt séances » : deux analyses
 indépendantes, disait-on, pointaient le même horizon. Or la grille du
 balayage était (20, 60, 120) — **vingt était le plus court horizon qu'on lui
 autorisait**, et il ne pouvait pas en désigner un autre. La grille contient
-désormais 5 et 10, et elle place 18 de ses 33 survivantes à cinq séances,
-aucune au-delà de vingt.
+désormais 5 et 10, et elle place 22 de ses 44 survivantes à cinq séances,
+une seule au-delà de vingt.
 
 L'autre raison avancée alors — la robustesse à l'exécution — ne tient pas
 non plus, et le chiffre que j'avais donné (30 % d'avantage perdu par séance
@@ -470,9 +553,13 @@ de rééquilibrage décalés**, pour la raison donnée juste après :
 
 | Cadence | frais nuls | 0,25 % | 1,50 % | seuil de rentabilité, selon le calendrier |
 |---|---|---|---|---|
-| 5 séances | +10,3 % | +0,9 % | −36,1 % | 0,19 à 0,36 % |
-| 20 séances | +4,9 % | +1,3 % | −15,1 % | 0,05 à 0,76 % |
-| 60 séances | +0,7 % | −0,6 % | −6,9 % | aucun (3 fois sur 6) à 1,05 % |
+| 5 séances | +10,1 % | +1,0 % | −35,0 % | 0,21 à 0,37 % |
+| 20 séances | +4,2 % | +0,9 % | −14,2 % | 0,16 à 0,48 % |
+| 60 séances | +2,4 % | +1,0 % | −5,5 % | aucun (1 fois sur 6) à 0,89 % |
+
+(Modèle à onze traits, archive arrêtée au 21 décembre 2026. Avec neuf
+traits, fin septembre : +10,3 / +4,9 / +0,7 % sans frais, −36,1 / −15,1 /
+−6,9 % à 1,50 %. Les encadrés ci-dessous parlent de ces chiffres-là.)
 
 Chaque ligne se refait depuis le dépôt : `python -m brvm backtester --signal
 modele --seuil-frais --hors-dividende --pas 60 --calendriers 6`, et de même
@@ -909,8 +996,8 @@ vient (60 séances)**, comptés à partir de la dernière clôture — pas le mo
 du calendrier. Le modèle est celui de `prediction.py`, **réentraîné pour
 chaque échéance** sur le rendement des 20 ou des 60 séances suivantes :
 chacune a son bilan, son avance, son calibrage et sa météo. Les deux
-classements restent proches : le 8 octobre 2026, leur corrélation de rang
-vaut 0,94, 38 actions sur 46 sont dans la même case météo, et les huit
+classements restent proches : le 21 décembre 2026, leur corrélation de rang
+vaut 0,96, 38 actions sur 46 sont dans la même case météo, et les huit
 autres ne passent qu'à une case voisine — aucune n'est ☀️ d'un côté et 🌧️
 de l'autre. La configuration garde cinq séances pour la ligne de commande ;
 l'app n'y lit pas son échéance (voir `HORIZONS` dans `streamlit_app.py`).
@@ -921,32 +1008,30 @@ celui de l'app sur ce que son lecteur en fera. Une météo de la semaine
 invite à passer un ordre par semaine, et c'est la cadence que les frais
 punissent le plus — le second tableau ci-dessous.
 
-Ce que vaut le modèle à chaque échéance, sur l'archive arrêtée au 16
-novembre 2026, sans les séances recopiées (validation glissante, dix années
-de test ; l'avance est celle des dix premières **achetables**, sur la durée
-de l'échéance) :
+Ce que vaut le modèle à chaque échéance, sur l'archive arrêtée au 21
+décembre 2026 (validation glissante, dix années de test ; l'avance est celle
+des dix premières **achetables**, sur la durée de l'échéance) :
 
 | Échéance | Bonnes réponses | Années au-dessus de 50 % | Avance des 10 favorites | t de l'avance |
 |---|---|---|---|---|
-| 5 séances (l'ancienne météo) | 52,3 % | 10 / 10 | +0,32 % par semaine | +5,2 |
-| **20 séances, le mois** | **52,1 %** | **9 / 10** | **+0,57 % par mois** | **+2,5** |
-| **60 séances, le trimestre** | **51,9 %** | **9 / 10** | **+0,84 % par trimestre** | **+1,1** |
+| 5 séances (l'ancienne météo) | 52,6 % | 10 / 10 | +0,33 % par semaine | +5,5 |
+| **20 séances, le mois** | **52,6 %** | **9 / 10** | **+0,62 % par mois** | **+2,6** |
+| **60 séances, le trimestre** | **52,9 %** | **8 / 10** | **+1,39 % par trimestre** | **+1,7** |
 
-Sur l'archive du 8 octobre, qui portait encore les 102 séances recopiées,
-le tableau rendait 52,4, 52,4 et 52,1 % de bonnes réponses et +0,32, +0,63
-et +0,89 % d'avance, avec 9 années sur 10 à la semaine : le retrait
-déplace les chiffres de quelques dixièmes de point au plus, et aucun
-verdict.
+Le modèle d'avant les deux traits de fond rend, sur la même archive, 52,3,
+52,1 et 52,0 % de bonnes réponses et +0,31, +0,56 et +0,93 % d'avance, avec
+9 années sur 10 au-dessus de 50 % à la semaine, et les mêmes 9 et 8 aux deux
+échéances de l'app.
 
 La porte de production de `valider` (IC et avance positifs hors
 échantillon) s'ouvre aux trois échéances, et les bonnes réponses ne bougent
-presque pas. C'est l'avance qui se dilue : par an, elle passe de +16 % à
-+7 % puis +3,5 %, et **au trimestre elle n'est plus démontrée** — l'archive
-ne contient que 35 trimestres indépendants pour la juger, et l'écart reste
+presque pas. C'est l'avance qui se dilue : par an, elle passe de +17 % à
++8 % puis +6 %, et **au trimestre elle n'est plus démontrée** — l'archive
+ne contient que 36 trimestres indépendants pour la juger, et l'écart reste
 dans sa marge d'erreur. Ce n'est pas un accident de l'archive du jour :
-arrêtée fin 2023, mi-2024, fin 2024, mi-2025, fin 2025 ou fin avril 2026 (et
-mesurée alors avec les séances recopiées), la validation rend au trimestre un t de l'avance entre 0,9 et 1,4, jamais
-significatif, et au mois entre 2,6 et 3,5, toujours significatif ; la porte
+arrêtée fin 2023, mi-2024, fin 2024, mi-2025, fin 2025 ou fin avril 2026,
+la validation rend au trimestre un t de l'avance entre 0,6 et 1,5, jamais
+significatif, et au mois entre 2,5 et 3,2, toujours significatif ; la porte
 de production s'ouvre aux deux échéances sur les six. L'onglet Prédictions
 et la fiche d'une action le disent en clair chaque fois que
 `mesure_avantage` rend `significatif` faux, quelle que soit l'échéance.
@@ -970,34 +1055,32 @@ l'univers, en moyenne sur plusieurs calendriers décalés :
 
 | Échéance et cadence | Calendriers | Frais nuls | 1,50 % par sens | Seuil de rentabilité, selon le calendrier |
 |---|---|---|---|---|
-| 5 séances | 5 | +8,8 % | −37,8 % | 0,14 à 0,28 % |
-| **20 séances** | 7 | **+4,4 %** | **−14,9 %** | 0,09 à 0,63 % |
-| **60 séances** | 6 | **+2,9 %** | **−4,3 %** | aucun (1 fois sur 6) à 1,52 % |
+| 5 séances | 5 | +10,1 % | −35,0 % | 0,21 à 0,37 % |
+| **20 séances** | 7 | **+5,2 %** | **−12,5 %** | 0,23 à 0,60 % |
+| **60 séances** | 6 | **+3,9 %** | **−3,4 %** | 0,61 à 0,92 % |
 
 Aucune échéance ne paie ses frais en moyenne ; le verdict de l'onglet est le
 même aux trois, et seulement moins sévère quand on tourne moins.
 
-Une case mérite d'être lue lentement : au trimestre, le meilleur calendrier
-a un seuil de 1,52 %, et passe donc les frais réels — de **+0,07 % l'an**.
-Un autre ne bat le marché à aucun niveau de frais, et la moyenne des six
-reste à −4,3 %. Ce n'est pas une stratégie qui paie, c'est la dispersion
-qu'on attend d'une quarantaine de décisions par calendrier, et la raison
-pour laquelle le tableau en fait la moyenne.
+Au trimestre, les six calendriers battent le marché **avant frais**, de
++3,1 à +4,5 % l'an, et aucun ne passe les frais réels. Un calendrier ne tire
+qu'une quarantaine de décisions, et c'est pourquoi le tableau en fait la
+moyenne.
 
-> **Ces chiffres ont changé le 17 novembre 2026.** Ils étaient mesurés sur
-> l'archive du 8 octobre, qui portait encore les 102 séances recopiées :
-> +9,9 / −36,3 % à la semaine, +5,2 / −14,5 % au mois, +1,3 / −5,7 % au
-> trimestre. Une copie ajoute une séance où rien ne bouge, donc décale les
-> horizons, qui comptent des séances ; le retrait déplace chaque ligne d'un
-> à deux points sans frais — la semaine et le mois vers le bas, le
-> trimestre vers le haut —, et ne change aucun verdict.
+> **Ces chiffres ont changé le 22 décembre 2026**, avec les deux traits de
+> fond. Le modèle d'avant, rejoué sur la même archive du 21 décembre, rend
+> +8,9 / −37,5 % à la semaine, +4,7 / −14,4 % au mois et +2,4 / −4,6 % au
+> trimestre, où un calendrier sur six ne battait le marché à aucun niveau de
+> frais. Ils avaient déjà bougé d'un à deux points le 17 novembre, avec le
+> retrait des 102 séances recopiées. Aucun verdict n'a changé, ni cette
+> fois, ni l'autre.
 
 Les deux tableaux ne se lisent pas l'un avec l'autre sans précaution.
 L'avance du premier compte chaque séance, au prix du jour de la décision ;
 le rejeu du second achète à la séance suivante et seulement une fois par
-échéance, comme on le ferait vraiment. Au mois, +0,57 % par période fait
-environ +7 % l'an, et le rejeu sans frais en garde +4,4 % ; au trimestre,
-environ +3,5 % l'an contre +2,9 %. L'app le rappelle sous le piège des
+échéance, comme on le ferait vraiment. Au mois, +0,62 % par période fait
+environ +8 % l'an, et le rejeu sans frais en garde +5,2 % ; au trimestre,
+environ +6 % l'an contre +3,9 %. L'app le rappelle sous le piège des
 frais.
 
 Les rendements du rejeu sont les seuls chiffres de l'onglet écrits en dur,
@@ -1161,8 +1244,8 @@ python -m brvm backtester --signal modele --seuil-frais --hors-dividende --pas 2
 python -m brvm backtester --signal modele --seuil-frais --hors-dividende --pas 60 --calendriers 6
 ```
 
-Sur l'archive arrêtée au 28 septembre 2026, elles rendent **+10,3, +4,9 et
-+0,7 %** d'écart annuel sans frais, puis **−36,1, −15,1 et −6,9 %** à 1,50 %
+Sur l'archive arrêtée au 21 décembre 2026, elles rendent **+10,1, +4,2 et
++2,4 %** d'écart annuel sans frais, puis **−35,0, −14,2 et −5,5 %** à 1,50 %
 par sens : le tableau, au dixième près. Les chiffres bougeront un peu à chaque
 séance versée. Comptez un peu plus d'une minute au trimestre et cinq à la
 semaine ; `--niveaux 0 0.25 0.5 1 1.5` en retire un tiers sans changer aucun

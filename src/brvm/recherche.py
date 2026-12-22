@@ -220,6 +220,11 @@ def _ampleur_choc(m, fenetre=20, long=250):
         fenetre, min_periods=_min(fenetre, 0.5)).mean()
 
 
+def _choc_lent(m, lent=60, long=250):
+    """Le choc de volume sur un trimestre au lieu d'un mois."""
+    return _choc_volume(m, lent, long)
+
+
 def _intensite_echange(m, fenetre=20):
     """Part des séances du mois où la valeur a RÉELLEMENT été traitée.
 
@@ -242,6 +247,10 @@ def _intensite_echange(m, fenetre=20):
 #
 # Leur entrée durcit le seuil pour tout le monde, en portant la grille de
 # 162 cases à 216. C'est le prix, et c'est le but.
+#
+# LES DEUX TRAITS DE FOND ONT SUIVI, POUR LA MÊME RAISON : la grille passe de
+# 360 à 420 cases. `_ecart_moyenne` y était déjà, à 250 séances ; le modèle
+# l'emploie à 60, et c'est donc à 60 qu'il doit être jugé.
 PREDICTEURS = {
     "momentum 12-1": lambda m: _momentum(m, 250, 20),
     "momentum 6-1": lambda m: _momentum(m, 125, 20),
@@ -255,6 +264,8 @@ PREDICTEURS = {
     "intensité d'échange": _intensite_echange,
     "amplitude": _amplitude,
     "écart à la moyenne": _ecart_moyenne,
+    "écart à 60 séances": lambda m: _ecart_moyenne(m, 60),
+    "choc lent": _choc_lent,
 }
 
 
