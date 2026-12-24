@@ -340,7 +340,7 @@ def _empreinte(cours: pd.DataFrame, conf: dict,
 
 # Les colonnes sectorielles portent un préfixe plutôt que de remplacer les
 # rangs de marché : le composite doit continuer de voir les rangs de marché,
-# c'est le score de l'onglet Classement et le repli quand tout le reste se
+# c'est le score de la commande `noter` et le repli quand tout le reste se
 # tait. Mesuré : tout neutraliser rend IC +0,0577 ; ne neutraliser que les
 # sources APPRISES rend +0,0665, parce que le composite garde son apport au
 # lieu de tomber de +0,0316 à +0,0015.
@@ -1234,7 +1234,8 @@ def expliquer(validation: dict) -> str:
             f"des {stab['periodes']} périodes de test. "
             "CELA NE LA REND PAS RENTABLE : à 3 % l'aller-retour, un écart "
             "d'IC de cette taille ne survit pas à la rotation qu'il exige — "
-            "voir l'onglet Backtest, et l'en-tête de ce module."
+            "voir `brvm backtester --signal modele --seuil-frais "
+            "--hors-dividende`, et l'en-tête de ce module."
         )
     lignes += [""] + [f"  - {a}" for a in validation["avertissements"]]
     return "\n".join(lignes)

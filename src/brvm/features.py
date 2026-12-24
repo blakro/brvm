@@ -535,7 +535,7 @@ def traits_glissants(
     pour chaque date, avec un pivot complet à chaque tour. Mesuré sur des
     séries fabriquées : 0,96 s pour 150 séances, 4,37 s pour 250, 9,75 s
     pour 400 — une croissance quadratique qui donnait plusieurs minutes sur
-    dix ans de cotation, à chaque chargement de l'onglet Prédiction et à
+    dix ans de cotation, à chaque chargement de l'onglet Prédictions et à
     chaque mouvement de curseur. Le coût devenait prohibitif exactement au
     moment où le projet réussit.
 
