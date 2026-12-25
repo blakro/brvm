@@ -275,7 +275,7 @@ def rendement_courant(
     # glissante se lisait en refiltrant le calendrier de détachements pour
     # chaque couple (séance, société) : 47 sociétés × 3 000 séances, soit
     # 141 000 filtres pandas et deux bonnes minutes de calcul — ce que
-    # l'onglet Prédiction payait à chaque interaction. Les montants étant
+    # l'onglet Prédictions payait à chaque interaction. Les montants étant
     # triés par date, la somme sur ]date − fenêtre, date] est la différence
     # de deux cumuls, et chaque borne se trouve par recherche dichotomique.
     dates = pd.to_datetime(pd.Series(prix.index), errors="coerce")

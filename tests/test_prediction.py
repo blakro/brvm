@@ -895,7 +895,7 @@ def test_le_referentiel_change_ce_que_le_modele_apprend():
     assert avec["ic"] != sans["ic"], (
         "le référentiel n'atteint pas les sources apprises")
     # Le composite, lui, ne doit PAS bouger : il garde les rangs de marché,
-    # sans quoi l'onglet Classement et le repli changeraient aussi.
+    # sans quoi la commande `noter` et le repli changeraient aussi.
     #
     # `np.testing.assert_equal` et non `==` : sur un marché fabriqué le
     # composite peut être constant, donc d'IC non défini, et `nan == nan`
